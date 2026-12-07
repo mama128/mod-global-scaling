@@ -85,7 +85,7 @@ Fine-tune specific encounters without recompiling:
 
 ### 6. Custom Creature Rank Overrides & Dynamic Overworld Promotion
 
-Many Vanilla optional bosses and mini-bosses were originally flagged by Blizzard as standard Elites (`rank = 1`) rather than Dungeon Bosses in `creature_template`. Beyond fixing individual bosses, the module now provides full rank override control and a live **Dynamic Overworld Promotion** system to turn any open world zone or even an enemy capital city into an improvised dungeon or raid without modifying your SQL database.
+Many Vanilla optional bosses and mini-bosses were originally flagged by Blizzard as standard Elites (`rank = 1`) rather than Dungeon Bosses in `creature_template`. Beyond fixing individual bosses, the module now provides full rank override control and a live **Dynamic Overworld Promotion** system to turn any open world zone or even an enemy city into an improvised dungeon or raid without modifying your SQL database.
 
 #### Per-Creature Rank Overrides (`ForceCreatureRanks` & `ForceBossCreatures`)
 * **`GlobalScaling.ForceCreatureRanks`**: Explicitly assign any creature Entry ID to a specific scaling rank across Overworld, Dungeons, and Raids (`"EntryID Rank, ..."`), supporting ranks `0` (Normal / Trash), `1` (Elite / Commander), `2` (RareElite / BossNonSkull), `3` (Boss / BossSkull), `4` (Rare), and `5` (Trigger).
