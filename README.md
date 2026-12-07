@@ -29,7 +29,7 @@ When installing this module with the default configuration (`mod_global_scaling.
 * **World Bosses (Kazzak, Doomwalker, Azuregos, Dragons of Nightmare):** Individually overridden to Level 83 Skull Bosses Calibrated toward **Icecrown Citadel 25-Man Heroic / Ruby Sanctum 25-Man Heroic**.
 
 
-### Balancing is still underway, however, it is possible that the value I have chosen does not align with the level of difficulty you wish to take on. I focus on ICC-Halion gear level. You're free to balance however you want with the .conf file. Too easy? Increase the numbers. Too hard? Decrease the numbers, create your own perfect version of the game !
+### Balancing is still underway, however, it is possible that the value I have chosen does not align with the level of difficulty you wish to take on. I focus on ICC-Halion gear level, Wotlk Endgame. You're free to balance however you want with the .conf file. Too easy? Increase the numbers. Too hard? Decrease the numbers, create your own perfect version of the game !
 
 ---
 
