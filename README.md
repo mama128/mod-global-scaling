@@ -83,9 +83,38 @@ Fine-tune specific encounters without recompiling:
   * **Creatures (`SizeOverride.Creatures`):** Multiplies the visual size of a specific creature or boss by its `EntryID`, taking absolute priority over both map-wide and overworld settings.
   * **Automatic Friendly & Reputation NPC Protection (`SizeOverride.AffectFriendlyNPCs = 0`):** By default, friendly Alliance/Horde NPCs, Sanctuary/City citizens, Quest Givers, Vendors, Trainers, Guards, and Reputation-gated factions (e.g., *Timbermaw Hold*, *Sons of Hodir*, *The Oracles*, *Sporeggar*, *Aldor/Scryers*) keep their original `1.0x` visual size while still receiving full level 80 combat stat scaling. Hostile monsters including enemies killed for reputation are resized normally.
 
-### 6. Automatic Optional & Mini-Boss Promotion (`ForceBossCreatures`)
-Many Vanilla optional bosses and mini-bosses were originally flagged by Blizzard as standard Elites (`rank = 1`) rather than Dungeon Bosses in `creature_template`.
-* Using `GlobalScaling.ForceBossCreatures`, you can list their Entry IDs so the module automatically promotes them to **`BossNonSkull` (Level 83)** with full boss stat multipliers and **Boss visual scale** without modifying your SQL database.
+### 6. Custom Creature Rank Overrides & Dynamic Overworld Promotion
+
+Many Vanilla optional bosses and mini-bosses were originally flagged by Blizzard as standard Elites (`rank = 1`) rather than Dungeon Bosses in `creature_template`. Beyond fixing individual bosses, the module now provides full rank override control and a live **Dynamic Overworld Promotion** system to turn any open world zone or even an enemy capital city into an improvised dungeon or raid without modifying your SQL database.
+
+#### Per-Creature Rank Overrides (`ForceCreatureRanks` & `ForceBossCreatures`)
+* **`GlobalScaling.ForceCreatureRanks`**: Explicitly assign any creature Entry ID to a specific scaling rank across Overworld, Dungeons, and Raids (`"EntryID Rank, ..."`), supporting ranks `0` (Normal / Trash), `1` (Elite / Commander), `2` (RareElite / BossNonSkull), `3` (Boss / BossSkull), `4` (Rare), and `5` (Trigger).
+* **`GlobalScaling.ForceBossCreatures`**: Fully retained for backwards compatibility automatically promotes listed Entry IDs to **BossNonSkull** (Level 83) with boss stat multipliers and boss visual scale. Entries defined in `ForceCreatureRanks` take priority.
+* **Live In-Game Override**: Target any creature and run `.gscaling setrank <0-4|normal|elite|rareelite|boss|rare|reset>` to dynamically change its scaling rank on the fly.
+
+#### Dynamic Overworld Rank Promotion (Improvised Overworld Dungeons & Raids)
+Turn any Overworld area into a high-stakes dungeon or raid dynamically via config (`GlobalScaling.Overworld.DynamicRank.*`) or live GM commands:
+* **Two Independent Promotion Tiers**:
+  * **Trash → Elite (`PromoteNormalToElite`)**: Promotes Normal (`0`) creatures to Elite (`1`) and Rare (`4`) creatures to RareElite (`2`).
+  * **Elite → Boss (`PromoteEliteToBoss`)**: Promotes Elite (`1`) and RareElite (`2`) creatures to Skull Boss (`3`).
+  * **Combined Mode (`both`)**: Regular mobs become Elites and existing Elites become Bosses in the same zone creating an instant improvised Overworld raid.
+* **Strict Safeguards**:
+  * **Promotion-Only (No Downgrades & No Chaining)**: Higher-ranked creatures (such as existing World Bosses or Faction Leaders) are never downgraded, and Normal mobs never chain-jump straight from Normal to Boss.
+  * **Bug-Free Exclusions**: Triggers, invisible/non-selectable/non-attackable utility NPCs, critters, and player-owned pets are strictly excluded. Dungeons and Raids are unaffected by default (`AffectInstances = 0`).
+  * **Optional Capital City Raids (`AffectCityNPCs`)**: City and faction NPCs (guards, civilians, vendors, faction officers) are excluded by default (`0`), but can be enabled in the config or live via `.gscaling promote city on` to turn enemy towns and capitals into improvised raids.
+* **Synchronized Visual Scaling**: Promoted creatures automatically inherit the matching `SizeOverride` visual scale for their new effective rank. *(Note: On WotLK 3.3.5a clients, the unit-frame dragon portrait border is cached from the client database, while level, HP, damage, spell scaling, and visual size update immediately.)*
+
+#### Related In-Game Commands
+| Command | Description |
+| :--- | :--- |
+| `.gscaling setrank <0-4\|normal\|elite\|rareelite\|boss\|rare\|reset>` | Forces (or resets) the scaling rank of the currently selected creature. |
+| `.gscaling promote area [radius] [trash\|elite\|both]` | Creates a dynamic promotion zone centered on your position (default `150` yd, `both`) and refreshes creatures immediately. |
+| `.gscaling promote trash [on\|off]` | Toggles global Overworld `Normal -> Elite` (and `Rare -> RareElite`) promotion. |
+| `.gscaling promote elite [on\|off]` | Toggles global Overworld `Elite / RareElite -> Boss` promotion. |
+| `.gscaling promote city [on\|off]` | Toggles whether city and faction NPCs can be promoted by dynamic rank rules. |
+| `.gscaling promote clear` | Clears all active dynamic zones, disables global promotion, and reverts nearby creatures. |
+| `.gscaling promote status` | Displays global promotion settings and all active dynamic area zones. |
+| `.gscaling status` | Shows the selected target's **Native Rank**, **Effective Rank**, and override source alongside final scaled stats. |
  
 ---
 
