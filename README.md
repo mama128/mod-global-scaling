@@ -45,7 +45,7 @@ Creatures from earlier expansions have fundamentally different base stat budgets
 * **Periodic Damage (DoTs)** (percentage-based Dot are automatically excluded so creatures don't double dipping )
 * **Armor** (automatically capped at `10,643` unless the creature's native armor is already higher)
 
-**Spell Resistances (Resistance)** & **Gold** multiplicator exist in the mod in module, but they are excluded from EXPONENTIAL CURVES.
+**Spell Resistances (Resistance)** & **Gold** multiplicator exist in the module, but they are excluded from EXPONENTIAL CURVES.
 
 
 ### 2. Low-Level Floor & Late-Expansion Catch-Up System
