@@ -24,6 +24,10 @@
 #include "Chat.h"
 #include "SpellInfo.h"
 #include "DBCStores.h"
+#include "ObjectMgr.h"
+#include "Opcodes.h"
+#include "WorldPacket.h"
+#include "WorldSession.h"
 #include "Log.h"
 
 using namespace Acore::ChatCommands;
@@ -62,6 +66,64 @@ namespace
             [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
         return str;
     }
+
+    WorldPacket BuildCreatureQueryPacket(CreatureTemplate const* ci, uint32 entry, uint32 visualRank, uint32 visualTypeFlags, LocaleConstant loc_idx)
+    {
+        std::string Name = ci->Name;
+        std::string Title = ci->SubName;
+
+        if (loc_idx >= LOCALE_enUS)
+        {
+            if (CreatureLocale const* cl = sObjectMgr->GetCreatureLocale(entry))
+            {
+                ObjectMgr::GetLocaleString(cl->Name, loc_idx, Name);
+                ObjectMgr::GetLocaleString(cl->Title, loc_idx, Title);
+            }
+        }
+
+        WorldPacket data(SMSG_CREATURE_QUERY_RESPONSE, 100);
+        data << uint32(entry);                                       // creature entry
+        data << Name;
+        data << uint8(0) << uint8(0) << uint8(0);                    // name2, name3, name4, always empty
+        data << Title;
+        data << ci->IconName;                                        // "Directions" for guard, string for Icons 2.3.0
+        data << uint32(visualTypeFlags);                             // flags (0x04 = boss skull level display)
+        data << uint32(ci->type);                                    // CreatureType.dbc
+        data << uint32(ci->family);                                  // CreatureFamily.dbc
+        data << uint32(visualRank);                                  // Creature Rank (elite, boss, etc)
+        data << uint32(ci->KillCredit[0]);                           // new in 3.1, kill credit
+        data << uint32(ci->KillCredit[1]);                           // new in 3.1, kill credit
+        if (ci->GetModelByIdx(0))
+            data << uint32(ci->GetModelByIdx(0)->CreatureDisplayID); // Modelid1
+        else
+            data << uint32(0);                                       // Modelid1
+        if (ci->GetModelByIdx(1))
+            data << uint32(ci->GetModelByIdx(1)->CreatureDisplayID); // Modelid2
+        else
+            data << uint32(0);                                       // Modelid2
+        if (ci->GetModelByIdx(2))
+            data << uint32(ci->GetModelByIdx(2)->CreatureDisplayID); // Modelid3
+        else
+            data << uint32(0);                                       // Modelid3
+        if (ci->GetModelByIdx(3))
+            data << uint32(ci->GetModelByIdx(3)->CreatureDisplayID); // Modelid4
+        else
+            data << uint32(0);                                       // Modelid4
+        data << float(ci->ModHealth);                                // dmg/hp modifier
+        data << float(ci->ModMana);                                  // dmg/mana modifier
+        data << uint8(ci->RacialLeader);
+
+        CreatureQuestItemList const* items = sObjectMgr->GetCreatureQuestItemList(entry);
+        if (items)
+            for (std::size_t i = 0; i < MAX_CREATURE_QUEST_ITEMS; ++i)
+                data << (i < items->size() ? uint32((*items)[i]) : uint32(0));
+        else
+            for (std::size_t i = 0; i < MAX_CREATURE_QUEST_ITEMS; ++i)
+                data << uint32(0);
+
+        data << uint32(ci->movementId);                              // CreatureMovementInfo.dbc
+        return data;
+    }
 }
 
 namespace GlobalScaleConfig
@@ -88,9 +150,11 @@ namespace GlobalScaleConfig
 
     std::atomic<bool> isConfigInit(false);
     std::atomic<bool> hasDynamicCreatureRanks(false);
+    std::atomic<bool> hasActiveVisualOverrides(false);
     std::shared_mutex ConfigRWLock;
     std::shared_mutex CacheMutex;
     std::mutex DynamicRanksMutex;
+    std::mutex VisualRankMutex;
 
     bool Enable = true;
     bool AffectDungeons = true;
@@ -112,7 +176,8 @@ namespace GlobalScaleConfig
     uint32 CatchUpTBCMaxLevel = 70;
     float CatchUpTBCMaxBonus = 1.45f;
 
-    // Dynamic Overworld Rank Promotion settings
+    // Dynamic Overworld Rank Promotion & Visual Portrait settings
+    bool VisualRankUpdateEnable = true;
     bool DynamicRankEnable = false;
     bool DynamicRankAffectInstances = false;
     bool DynamicRankAffectCityNPCs = false;
@@ -122,6 +187,10 @@ namespace GlobalScaleConfig
 
     std::vector<DynamicRankZone> DynamicRankZones;
     std::unordered_map<uint64, uint8> DynamicCreatureRanks;
+
+    // Visual portrait tracking (protected strictly by VisualRankMutex, never nested)
+    std::unordered_set<uint32> visuallyModifiedEntries;
+    std::unordered_map<uint64, std::unordered_map<uint32, uint64>> playerSentVisualRanks;
 
     float MultGeneral = 1.0f, MultOverworld = 1.0f;
 
@@ -196,6 +265,9 @@ namespace GlobalScaleConfig
         float IntrinsicSpellScale;
         float IntrinsicDoTScale;
         float IntrinsicHealScale;
+        uint32 VisualRank;
+        uint32 VisualTypeFlags;
+        bool VisualRankOverridden;
     };
 
     struct CreatureScaleContext
@@ -216,7 +288,7 @@ namespace GlobalScaleConfig
     std::unordered_map<uint64, CachedBaseStats> creatureBaseStatsCache;
 
     void SchedulePeriodicCheck(Creature* creature);
-    bool ApplyScalingToCreature(Creature* creature, bool damageOnly = false);
+    bool ApplyScalingToCreature(Creature* creature, bool damageOnly = false, bool forceVisualSync = false);
 
     bool TryGetDynamicCreatureRank(uint64 guid, uint8& outRank)
     {
@@ -230,6 +302,141 @@ namespace GlobalScaleConfig
 
         outRank = it->second;
         return true;
+    }
+
+    // Never acquires ConfigRWLock or CacheMutex; SendPacket is always invoked outside VisualRankMutex.
+    void SyncVisualRankToNearbyPlayers(Creature* creature, uint32 targetVisualRank, uint32 targetTypeFlags, bool forceResend)
+    {
+        if (!creature || !creature->IsInWorld())
+            return;
+
+        Map* map = creature->FindMap();
+        if (!map)
+            return;
+
+        uint32 visualEntry = creature->GetEntry();
+        CreatureTemplate const* ci = sObjectMgr->GetCreatureTemplate(visualEntry);
+        if (!ci)
+            ci = creature->GetCreatureTemplate();
+        if (!ci)
+            return;
+
+        bool isNative = (targetVisualRank == ci->rank && targetTypeFlags == ci->type_flags);
+
+        if (isNative)
+        {
+            if (!hasActiveVisualOverrides.load(std::memory_order_acquire))
+                return;
+
+            bool wasModified = false;
+            {
+                std::lock_guard<std::mutex> lock(VisualRankMutex);
+                wasModified = (visuallyModifiedEntries.count(visualEntry) > 0);
+            }
+
+            if (!wasModified && !forceResend)
+                return;
+        }
+        else
+        {
+            std::lock_guard<std::mutex> lock(VisualRankMutex);
+            visuallyModifiedEntries.insert(visualEntry);
+            hasActiveVisualOverrides.store(true, std::memory_order_release);
+        }
+
+        uint64 packedState = (static_cast<uint64>(targetVisualRank) << 32) | static_cast<uint64>(targetTypeFlags);
+
+        Map::PlayerList const& players = map->GetPlayers();
+        for (Map::PlayerList::const_iterator itr = players.begin(); itr != players.end(); ++itr)
+        {
+            Player* player = itr->GetSource();
+            if (!player || !player->IsInWorld())
+                continue;
+
+            WorldSession* session = player->GetSession();
+            if (!session)
+                continue;
+
+            if (!creature->IsWithinDistInMap(player, 200.0f))
+                continue;
+
+            uint64 playerGuid = player->GetGUID().GetRawValue();
+            bool shouldSend = false;
+
+            {
+                std::lock_guard<std::mutex> lock(VisualRankMutex);
+                if (playerSentVisualRanks.size() > 1000)
+                    playerSentVisualRanks.clear();
+
+                auto& entryMap = playerSentVisualRanks[playerGuid];
+                auto itEntry = entryMap.find(visualEntry);
+
+                if (isNative)
+                {
+                    if (forceResend || itEntry != entryMap.end())
+                    {
+                        shouldSend = true;
+                        if (itEntry != entryMap.end())
+                            entryMap.erase(itEntry);
+                    }
+                }
+                else
+                {
+                    if (forceResend || itEntry == entryMap.end() || itEntry->second != packedState)
+                    {
+                        shouldSend = true;
+                        entryMap[visualEntry] = packedState;
+                    }
+                }
+            }
+
+            if (shouldSend)
+            {
+                WorldPacket data = BuildCreatureQueryPacket(ci, visualEntry, targetVisualRank, targetTypeFlags, session->GetSessionDbLocaleIndex());
+                session->SendPacket(&data);
+            }
+        }
+    }
+
+    // Reverts all previously overridden entries in client cache for players on the given map
+    void RevertAllVisualRanksOnMap(Map* map)
+    {
+        if (!map || !hasActiveVisualOverrides.load(std::memory_order_acquire))
+            return;
+
+        std::vector<uint32> entriesToRevert;
+        {
+            std::lock_guard<std::mutex> lock(VisualRankMutex);
+            entriesToRevert.assign(visuallyModifiedEntries.begin(), visuallyModifiedEntries.end());
+            visuallyModifiedEntries.clear();
+            playerSentVisualRanks.clear();
+            hasActiveVisualOverrides.store(false, std::memory_order_release);
+        }
+
+        if (entriesToRevert.empty())
+            return;
+
+        Map::PlayerList const& players = map->GetPlayers();
+        for (Map::PlayerList::const_iterator itr = players.begin(); itr != players.end(); ++itr)
+        {
+            Player* player = itr->GetSource();
+            if (!player || !player->IsInWorld())
+                continue;
+
+            WorldSession* session = player->GetSession();
+            if (!session)
+                continue;
+
+            LocaleConstant loc_idx = session->GetSessionDbLocaleIndex();
+            for (uint32 entry : entriesToRevert)
+            {
+                if (CreatureTemplate const* ci = sObjectMgr->GetCreatureTemplate(entry))
+                {
+                    WorldPacket data = BuildCreatureQueryPacket(ci, entry, ci->rank, ci->type_flags, loc_idx);
+                    session->SendPacket(&data);
+                }
+            }
+        }
     }
 
     char const* GetRankName(uint8 rank, bool isInstance)
@@ -362,7 +569,7 @@ namespace GlobalScaleConfig
         return result;
     }
 
-    uint32 RefreshCreaturesInRange(Player* player, float radius)
+    uint32 RefreshCreaturesInRange(Player* player, float radius, bool forceVisualSync = false)
     {
         if (!player || !player->IsInWorld())
             return 0;
@@ -375,7 +582,7 @@ namespace GlobalScaleConfig
 
         for (Creature* creature : creatures)
         {
-            if (creature && creature->IsAlive() && !creature->isDead() && ApplyScalingToCreature(creature, false))
+            if (creature && creature->IsAlive() && !creature->isDead() && ApplyScalingToCreature(creature, false, forceVisualSync))
                 updatedCount++;
         }
 
@@ -412,6 +619,7 @@ namespace GlobalScaleConfig
             CatchUpTBCMaxLevel = sConfigMgr->GetOption<uint32>("GlobalScaling.CatchUp.TBC.MaxLevel", 70);
             CatchUpTBCMaxBonus = sConfigMgr->GetOption<float>("GlobalScaling.CatchUp.TBC.MaxBonus", 1.45f);
 
+            VisualRankUpdateEnable = sConfigMgr->GetOption<bool>("GlobalScaling.VisualRankUpdate.Enable", true);
             DynamicRankEnable = sConfigMgr->GetOption<bool>("GlobalScaling.Overworld.DynamicRank.Enable", false);
             DynamicRankAffectInstances = sConfigMgr->GetOption<bool>("GlobalScaling.Overworld.DynamicRank.AffectInstances", false);
             DynamicRankAffectCityNPCs = sConfigMgr->GetOption<bool>("GlobalScaling.Overworld.DynamicRank.AffectCityNPCs", false);
@@ -558,8 +766,14 @@ namespace GlobalScaleConfig
         // Acquired only after releasing ConfigRWLock (no nested locks)
         if (reload)
         {
-            std::unique_lock<std::shared_mutex> cacheLock(CacheMutex);
-            scaledCreatures.clear();
+            {
+                std::unique_lock<std::shared_mutex> cacheLock(CacheMutex);
+                scaledCreatures.clear();
+            }
+            {
+                std::lock_guard<std::mutex> visLock(VisualRankMutex);
+                playerSentVisualRanks.clear();
+            }
         }
     }
 
@@ -832,7 +1046,7 @@ namespace GlobalScaleConfig
         return ctx;
     }
 
-    bool ApplyScalingToCreature(Creature* creature, bool damageOnly)
+    bool ApplyScalingToCreature(Creature* creature, bool damageOnly, bool forceVisualSync)
     {
         if (!creature || !creature->IsInWorld() || !creature->IsAlive() || creature->isDead())
             return false;
@@ -862,6 +1076,7 @@ namespace GlobalScaleConfig
         CreatureScaleContext ctx;
         bool isExcluded = false;
         bool isEligible = false;
+        bool visualRankUpdateEnable = true;
         uint32 baseLevel = 80;
         uint32 minNativeLevel = 14;
         bool catchUpEnable = true;
@@ -888,6 +1103,7 @@ namespace GlobalScaleConfig
                 isEligible = Enable;
                 if (ctx.IsDungeon && !AffectDungeons) isEligible = false;
                 if (ctx.IsRaid && !AffectRaids) isEligible = false;
+                visualRankUpdateEnable = VisualRankUpdateEnable;
 
                 baseLevel = ctx.IsRaid ? RaidBaseLevel : (ctx.IsDungeon ? DungeonBaseLevel : BaseLevel);
                 auto itCustom = CustomCreatures.find(masterEntry);
@@ -959,6 +1175,10 @@ namespace GlobalScaleConfig
         if (isExcluded)
             return false;
 
+        CreatureTemplate const* queryTemplate = sObjectMgr->GetCreatureTemplate(masterEntry);
+        if (!queryTemplate)
+            queryTemplate = cInfo;
+
         float initialHealthPct = creature->GetHealthPct();
         float initialManaPct = 0.0f;
         if (creature->GetMaxPower(POWER_MANA) > 0)
@@ -1017,8 +1237,20 @@ namespace GlobalScaleConfig
 
                 creature->SetObjectScale(baseStats.OriginalScale);
 
-                std::unique_lock<std::shared_mutex> lock(CacheMutex);
-                scaledCreatures.erase(creatureGuid);
+                {
+                    std::unique_lock<std::shared_mutex> lock(CacheMutex);
+                    scaledCreatures.erase(creatureGuid);
+                    auto itBase = creatureBaseStatsCache.find(creatureGuid);
+                    if (itBase != creatureBaseStatsCache.end())
+                    {
+                        itBase->second.VisualRank = queryTemplate->rank;
+                        itBase->second.VisualTypeFlags = queryTemplate->type_flags;
+                        itBase->second.VisualRankOverridden = false;
+                    }
+                }
+
+                if (visualRankUpdateEnable)
+                    SyncVisualRankToNearbyPlayers(creature, queryTemplate->rank, queryTemplate->type_flags, forceVisualSync);
             }
             return needsRevert;
         }
@@ -1077,6 +1309,10 @@ namespace GlobalScaleConfig
                 baseStats.IntrinsicSpellScale = 1.0f;
                 baseStats.IntrinsicDoTScale = 1.0f;
                 baseStats.IntrinsicHealScale = 1.0f;
+
+                baseStats.VisualRank = queryTemplate->rank;
+                baseStats.VisualTypeFlags = queryTemplate->type_flags;
+                baseStats.VisualRankOverridden = false;
 
                 creatureBaseStatsCache[creatureGuid] = baseStats;
                 scaledCreatures.insert(creatureGuid);
@@ -1310,6 +1546,46 @@ namespace GlobalScaleConfig
             {
                 creature->SetObjectScale(targetScale);
             }
+
+            if (visualRankUpdateEnable)
+            {
+                uint32 targetVisualRank = queryTemplate->rank;
+                uint32 targetTypeFlags = queryTemplate->type_flags;
+                bool hasVisualOverride = false;
+
+                if (ctx.RankSource != "Native" && ctx.RankSource != "CustomCreatures")
+                {
+                    if (ctx.RankSource == "ForceBossCreatures")
+                    {
+                        // Keep gold Elite portrait for BossNonSkull mini-bosses (instead of silver RareElite)
+                        targetVisualRank = std::max<uint32>(queryTemplate->rank, static_cast<uint32>(RANK_ELITE));
+                    }
+                    else
+                    {
+                        targetVisualRank = static_cast<uint32>(ctx.EffectiveRank);
+                    }
+
+                    if (targetVisualRank == static_cast<uint32>(RANK_BOSS))
+                        targetTypeFlags |= 0x00000004u; // CREATURE_TYPE_FLAG_BOSS_MOB (skull level display)
+                    else if (targetVisualRank != queryTemplate->rank)
+                        targetTypeFlags &= ~0x00000004u;
+
+                    hasVisualOverride = (targetVisualRank != queryTemplate->rank || targetTypeFlags != queryTemplate->type_flags);
+                }
+
+                {
+                    std::unique_lock<std::shared_mutex> lock(CacheMutex);
+                    auto it = creatureBaseStatsCache.find(creatureGuid);
+                    if (it != creatureBaseStatsCache.end())
+                    {
+                        it->second.VisualRank = targetVisualRank;
+                        it->second.VisualTypeFlags = targetTypeFlags;
+                        it->second.VisualRankOverridden = hasVisualOverride;
+                    }
+                }
+
+                SyncVisualRankToNearbyPlayers(creature, targetVisualRank, targetTypeFlags, forceVisualSync);
+            }
         }
 
         return true;
@@ -1357,16 +1633,21 @@ namespace GlobalScaleConfig
                     }
 
                     bool isEnabled = true;
+                    bool visualEnabled = true;
                     uint32 baseLvl = 80;
                     {
                         std::shared_lock<std::shared_mutex> configLock(ConfigRWLock);
                         isEnabled = Enable;
+                        visualEnabled = VisualRankUpdateEnable;
                         baseLvl = BaseLevel;
                     }
 
                     bool isScaled = false;
                     bool entryChanged = false;
                     bool statsReverted = false;
+                    bool visualOverridden = false;
+                    uint32 cachedVisualRank = 0;
+                    uint32 cachedVisualFlags = 0;
 
                     {
                         std::shared_lock<std::shared_mutex> lock(CacheMutex);
@@ -1378,6 +1659,10 @@ namespace GlobalScaleConfig
                             if (itBase != creatureBaseStatsCache.end())
                             {
                                 CachedBaseStats const& baseStats = itBase->second;
+
+                                visualOverridden = baseStats.VisualRankOverridden;
+                                cachedVisualRank = baseStats.VisualRank;
+                                cachedVisualFlags = baseStats.VisualTypeFlags;
 
                                 if (baseStats.Entry != creature->GetCreatureTemplate()->Entry)
                                 {
@@ -1412,6 +1697,10 @@ namespace GlobalScaleConfig
                     } else if (!isEnabled && isScaled) {
                         ApplyScalingToCreature(creature, false);
                     } else if (isEnabled && isScaled) {
+                        if (visualEnabled && visualOverridden) {
+                            SyncVisualRankToNearbyPlayers(creature, cachedVisualRank, cachedVisualFlags, false);
+                        }
+
                         if (creature->IsInCombat()) {
                             ApplyScalingToCreature(creature, true);
                         } else if (!IsPlayerOwnedOrControlled(creature) && creature->IsAlive() && !creature->isDead()) {
@@ -1515,6 +1804,10 @@ void Global_Scaling_CreatureScript::OnCreatureAddWorld(Creature* creature)
                 baseStats.IntrinsicDoTScale = 1.0f;
                 baseStats.IntrinsicHealScale = 1.0f;
 
+                baseStats.VisualRank = cInfo->rank;
+                baseStats.VisualTypeFlags = cInfo->type_flags;
+                baseStats.VisualRankOverridden = false;
+
                 GlobalScaleConfig::creatureBaseStatsCache[guid] = baseStats;
             }
         }
@@ -1587,6 +1880,12 @@ Global_Scaling_PlayerScript::Global_Scaling_PlayerScript() : PlayerScript("Globa
 void Global_Scaling_PlayerScript::OnPlayerMapChanged(Player* player)
 {
     if (!player) return;
+
+    // Clear per-player visual cache on map transition so portraits re-sync cleanly
+    {
+        std::lock_guard<std::mutex> visLock(GlobalScaleConfig::VisualRankMutex);
+        GlobalScaleConfig::playerSentVisualRanks.erase(player->GetGUID().GetRawValue());
+    }
 
     GlobalScaleConfig::EnsureConfigLoaded();
     bool enable, affectDungeons, affectRaids;
@@ -1668,7 +1967,7 @@ bool global_scaling_commandscript::HandleScalingToggleCommand(ChatHandler* handl
         if (Map* map = player->FindMap())
         {
             float distance = (map->IsNonRaidDungeon() || map->IsRaid()) ? 5000.0f : dist;
-            GlobalScaleConfig::RefreshCreaturesInRange(player, distance);
+            GlobalScaleConfig::RefreshCreaturesInRange(player, distance, true);
         }
     }
 
@@ -1680,7 +1979,7 @@ bool global_scaling_commandscript::HandleScalingInfoCommand(ChatHandler* handler
 {
     GlobalScaleConfig::EnsureConfigLoaded();
 
-    bool enable, dungeons, raids, dynEnable, dynTrash, dynElite, dynCity, dynInst;
+    bool enable, dungeons, raids, dynEnable, dynTrash, dynElite, dynCity, dynInst, visualUpdate;
     uint32 owLvl, dunLvl, raidLvl, minLvl, delay;
     size_t zoneCount, forceRankCount;
 
@@ -1694,6 +1993,7 @@ bool global_scaling_commandscript::HandleScalingInfoCommand(ChatHandler* handler
         raidLvl = GlobalScaleConfig::RaidBaseLevel;
         minLvl = GlobalScaleConfig::MinNativeLevel;
         delay = GlobalScaleConfig::InstanceScalingDelay;
+        visualUpdate = GlobalScaleConfig::VisualRankUpdateEnable;
         dynEnable = GlobalScaleConfig::DynamicRankEnable;
         dynTrash = GlobalScaleConfig::DynamicRankPromoteNormalToElite;
         dynElite = GlobalScaleConfig::DynamicRankPromoteEliteToBoss;
@@ -1704,10 +2004,11 @@ bool global_scaling_commandscript::HandleScalingInfoCommand(ChatHandler* handler
     }
 
     handler->PSendSysMessage("--- Global Scaling Module Info ---");
-    handler->PSendSysMessage("Status: {} | Dungeons: {} | Raids: {}",
+    handler->PSendSysMessage("Status: {} | Dungeons: {} | Raids: {} | Visual Portraits: {}",
         enable ? "ENABLED" : "DISABLED",
         dungeons ? "YES" : "NO",
-        raids ? "YES" : "NO");
+        raids ? "YES" : "NO",
+        visualUpdate ? "ON" : "OFF");
     handler->PSendSysMessage("Base Levels -> OW: {} | Dungeon: {} | Raid: {}", owLvl, dunLvl, raidLvl);
     handler->PSendSysMessage("Min Native Level Floor: {} | Instance Scaling Delay: {} ms | Forced Ranks: {}", minLvl, delay, forceRankCount);
     handler->PSendSysMessage("Overworld Dynamic Rank -> Global: {} (Trash->Elite: {} | Elite->Boss: {}) | City NPCs: {} | Active Areas: {} | Affect Instances: {}",
@@ -1787,7 +2088,7 @@ bool global_scaling_commandscript::HandleScalingUpdateCommand(ChatHandler* handl
     }
 
     float distance = (map->IsNonRaidDungeon() || map->IsRaid()) ? 5000.0f : dist;
-    uint32 updatedCount = GlobalScaleConfig::RefreshCreaturesInRange(player, distance);
+    uint32 updatedCount = GlobalScaleConfig::RefreshCreaturesInRange(player, distance, true);
 
     handler->PSendSysMessage("Instantly updated {} creatures.", updatedCount);
     return true;
@@ -1829,7 +2130,7 @@ bool global_scaling_commandscript::HandleScalingSetRankCommand(ChatHandler* hand
             if (GlobalScaleConfig::DynamicCreatureRanks.empty())
                 GlobalScaleConfig::hasDynamicCreatureRanks.store(false, std::memory_order_release);
         }
-        GlobalScaleConfig::ApplyScalingToCreature(creature, false);
+        GlobalScaleConfig::ApplyScalingToCreature(creature, false, true);
         handler->PSendSysMessage("Dynamic rank override cleared for {} (HP: {}, Level: {}).",
             creature->GetName(), creature->GetMaxHealth(), creature->GetLevel());
         return true;
@@ -1858,7 +2159,7 @@ bool global_scaling_commandscript::HandleScalingSetRankCommand(ChatHandler* hand
         GlobalScaleConfig::hasDynamicCreatureRanks.store(true, std::memory_order_release);
     }
 
-    GlobalScaleConfig::ApplyScalingToCreature(creature, false);
+    GlobalScaleConfig::ApplyScalingToCreature(creature, false, true);
 
     Map* map = creature->FindMap();
     bool isInstance = map && (map->IsDungeon() || map->IsRaid());
@@ -1904,7 +2205,7 @@ bool global_scaling_commandscript::HandlePromoteTrashCommand(ChatHandler* handle
 
     uint32 updated = 0;
     if (Player* player = handler->GetSession() ? handler->GetSession()->GetPlayer() : nullptr)
-        updated = GlobalScaleConfig::RefreshCreaturesInRange(player, dist);
+        updated = GlobalScaleConfig::RefreshCreaturesInRange(player, dist, true);
 
     handler->PSendSysMessage("Overworld Promote Trash -> Elite is now: {} (Updated {} nearby creatures).",
         newState ? "ON" : "OFF", updated);
@@ -1948,7 +2249,7 @@ bool global_scaling_commandscript::HandlePromoteEliteCommand(ChatHandler* handle
 
     uint32 updated = 0;
     if (Player* player = handler->GetSession() ? handler->GetSession()->GetPlayer() : nullptr)
-        updated = GlobalScaleConfig::RefreshCreaturesInRange(player, dist);
+        updated = GlobalScaleConfig::RefreshCreaturesInRange(player, dist, true);
 
     handler->PSendSysMessage("Overworld Promote Elite -> Boss is now: {} (Updated {} nearby creatures).",
         newState ? "ON" : "OFF", updated);
@@ -1989,7 +2290,7 @@ bool global_scaling_commandscript::HandlePromoteCityCommand(ChatHandler* handler
 
     uint32 updated = 0;
     if (Player* player = handler->GetSession() ? handler->GetSession()->GetPlayer() : nullptr)
-        updated = GlobalScaleConfig::RefreshCreaturesInRange(player, refreshDist);
+        updated = GlobalScaleConfig::RefreshCreaturesInRange(player, refreshDist, true);
 
     handler->PSendSysMessage("Overworld Dynamic Rank Promotion on City/Faction NPCs is now: {} (Updated {} nearby creatures).",
         newState ? "ON" : "OFF", updated);
@@ -2073,7 +2374,7 @@ bool global_scaling_commandscript::HandlePromoteAreaCommand(ChatHandler* handler
         GlobalScaleConfig::DynamicRankZones.push_back(zone);
     }
 
-    uint32 updated = GlobalScaleConfig::RefreshCreaturesInRange(player, radius);
+    uint32 updated = GlobalScaleConfig::RefreshCreaturesInRange(player, radius, true);
     handler->PSendSysMessage("Created Dynamic Overworld Zone (Map {}, Radius {:.0f} yd, Mode: {}). Updated {} creatures.",
         mapId, radius, modeLabel, updated);
     return true;
@@ -2100,7 +2401,12 @@ bool global_scaling_commandscript::HandlePromoteClearCommand(ChatHandler* handle
 
     uint32 updated = 0;
     if (Player* player = handler->GetSession() ? handler->GetSession()->GetPlayer() : nullptr)
-        updated = GlobalScaleConfig::RefreshCreaturesInRange(player, refreshDist);
+    {
+        if (Map* map = player->FindMap())
+            GlobalScaleConfig::RevertAllVisualRanksOnMap(map);
+
+        updated = GlobalScaleConfig::RefreshCreaturesInRange(player, refreshDist, true);
+    }
 
     handler->PSendSysMessage("Cleared {} dynamic rank area(s) and disabled global Overworld promotion. Reverted {} nearby creatures.",
         clearedZones, updated);
