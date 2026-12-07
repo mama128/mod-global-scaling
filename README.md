@@ -85,7 +85,7 @@ Fine-tune specific encounters without recompiling:
 
 ### 6. Automatic Optional & Mini-Boss Promotion (`ForceBossCreatures`)
 Many Vanilla optional bosses and mini-bosses were originally flagged by Blizzard as standard Elites (`rank = 1`) rather than Dungeon Bosses in `creature_template`.
-* Using `GlobalScaling.ForceBossCreatures`, you can list their Entry IDs so the module automatically promotes them to **`BossNonSkull` (Level 83)** with full boss stat multipliers and **Boss visual scale** — without modifying your SQL database.
+* Using `GlobalScaling.ForceBossCreatures`, you can list their Entry IDs so the module automatically promotes them to **`BossNonSkull` (Level 83)** with full boss stat multipliers and **Boss visual scale** without modifying your SQL database.
  
 ---
 
