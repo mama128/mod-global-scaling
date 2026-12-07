@@ -49,7 +49,7 @@ Creatures from earlier expansions have fundamentally different base stat budgets
 
 
 ### 2. Low-Level Floor & Late-Expansion Catch-Up System
-* **Minimum Native Level Floor (`MinNativeLevel = 18`):** Prevents level 1–13 starter-zone creatures from exploding in stats due to extreme `80 / 1` level ratios by smoothing their baseline ratio.
+* **Minimum Native Level Floor (`MinNativeLevel = 18`):** Prevents level 1–17 starter-zone creatures from exploding in stats due to extreme `80 / 1` level ratios by smoothing their baseline ratio.
 * **Late-Expansion Catch-Up (`GlobalScaling.CatchUp`):** Smoothly boosts higher-level overworld mobs in Vanilla (levels 18–60) and TBC (levels 58–70) so endgame zones like Silithus, Eastern Plaguelands, or Netherstorm feel appropriately stronger than early leveling zones.
 
 ### 3. Built-in C++ Combat Safeguards (Anti-One-Shot & Anti-Double-Dipping)
