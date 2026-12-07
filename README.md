@@ -42,7 +42,7 @@ Creatures from earlier expansions have fundamentally different base stat budgets
 * **Melee / Ranged / Off-Hand Weapon Damage / Attack Power Ability (Damage)**
 * **Direct Spell Damage (Spell)**
 * **Healing Spells (Heal)** (percentage-based heals like `SPELL_EFFECT_HEAL_PCT` are automatically excluded so creatures don't overheal)
-* **Periodic Damage (DoTs)** (percentage-based Dot are automatically excluded so creatures don't double dipping )
+* **Periodic Damage (DoTs)** (percentage-based Dot are automatically excluded so creatures don't One-Shot )
 * **Armor** (automatically capped at `10,643` unless the creature's native armor is already higher)
 
 **Spell Resistances (Resistance)** & **Gold** multiplicator exist in the module, but they are excluded from EXPONENTIAL CURVES.
