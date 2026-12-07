@@ -3,50 +3,51 @@
  * Licensed under the AGPL v3 license.
  */
 
-#ifndef GLOBAL_SCALING_HPP
-#define GLOBAL_SCALING_HPP
+#pragma once
 
 #include "ScriptMgr.h"
 #include "Config.h"
 #include "Creature.h"
 #include "Player.h"
+#include "Unit.h"
 #include "Chat.h"
-
-class SpellInfo;
+#include "ChatCommand.h"
+#include "Optional.h"
+#include <string>
 
 struct StatMults
 {
-    float HP;
-    float Mana;
-    float Damage;
-    float Spell;
-    float Armor;
-    float Resistance;
-    float Gold;
-    float DoT;  
-    float Heal; 
+    float HP = 1.0f;
+    float Mana = 1.0f;
+    float Damage = 1.0f;
+    float Spell = 1.0f;
+    float Armor = 1.0f;
+    float Resistance = 1.0f;
+    float Gold = 1.0f;
+    float DoT = 1.0f;
+    float Heal = 1.0f;
 };
 
 struct StatExponents
 {
-    float HP;
-    float Mana;
-    float Damage;
-    float Spell;
-    float Armor;
-    float Heal;
-    float DoT;
+    float HP = 1.0f;
+    float Mana = 1.0f;
+    float Damage = 1.0f;
+    float Spell = 1.0f;
+    float Armor = 1.0f;
+    float Heal = 1.0f;
+    float DoT = 1.0f;
 };
 
 struct RankData
 {
-    int32 LevelBonus;
+    int32 LevelBonus = 0;
     StatMults Stats;
 };
 
 struct CustomScaleData
 {
-    uint32 BaseLevel; 
+    uint32 BaseLevel = 0;
     StatMults Stats;
 };
 
@@ -54,6 +55,7 @@ class Global_Scaling_WorldScript : public WorldScript
 {
 public:
     Global_Scaling_WorldScript();
+
     void OnBeforeConfigLoad(bool reload) override;
     void OnAfterConfigLoad(bool reload) override;
 };
@@ -62,6 +64,7 @@ class Global_Scaling_CreatureScript : public AllCreatureScript
 {
 public:
     Global_Scaling_CreatureScript();
+
     void OnCreatureAddWorld(Creature* creature) override;
     void OnCreatureRemoveWorld(Creature* creature) override;
 };
@@ -70,6 +73,7 @@ class Global_Scaling_PlayerScript : public PlayerScript
 {
 public:
     Global_Scaling_PlayerScript();
+
     void OnPlayerMapChanged(Player* player) override;
 };
 
@@ -77,22 +81,29 @@ class global_scaling_commandscript : public CommandScript
 {
 public:
     global_scaling_commandscript();
+
     Acore::ChatCommands::ChatCommandTable GetCommands() const override;
 
     static bool HandleScalingToggleCommand(ChatHandler* handler);
     static bool HandleScalingInfoCommand(ChatHandler* handler);
     static bool HandleScalingStatusCommand(ChatHandler* handler);
     static bool HandleScalingUpdateCommand(ChatHandler* handler);
+    static bool HandleScalingSetRankCommand(ChatHandler* handler, Optional<std::string> rankArg);
+    static bool HandlePromoteTrashCommand(ChatHandler* handler, Optional<std::string> stateArg);
+    static bool HandlePromoteEliteCommand(ChatHandler* handler, Optional<std::string> stateArg);
+    static bool HandlePromoteCityCommand(ChatHandler* handler, Optional<std::string> stateArg);
+    static bool HandlePromoteAreaCommand(ChatHandler* handler, Optional<float> radiusArg, Optional<std::string> modeArg);
+    static bool HandlePromoteClearCommand(ChatHandler* handler);
+    static bool HandlePromoteStatusCommand(ChatHandler* handler);
 };
 
 class Global_Scaling_UnitScript : public UnitScript
 {
 public:
     Global_Scaling_UnitScript();
+
     void OnUnitEnterCombat(Unit* unit, Unit* victim) override;
     void ModifySpellDamageTaken(Unit* target, Unit* attacker, int32& damage, SpellInfo const* spellInfo) override;
-    void ModifyHealReceived(Unit* target, Unit* healer, uint32& addhealth, SpellInfo const* spellInfo) override;
     void ModifyPeriodicDamageAurasTick(Unit* target, Unit* attacker, uint32& damage, SpellInfo const* spellInfo) override;
+    void ModifyHealReceived(Unit* target, Unit* healer, uint32& addhealth, SpellInfo const* spellInfo) override;
 };
-
-#endif // GLOBAL_SCALING_HPP
