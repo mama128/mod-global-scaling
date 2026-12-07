@@ -17,8 +17,80 @@ GlobalScaling.UpdateDistance = 150.0
 GlobalScaling.ExcludedMaps = ""
 GlobalScaling.ExcludedCreatures = ""
 
-# Promotes untagged optional dungeon bosses & mini-bosses to BossNonSkull (Level 83 + Boss Scale)
+# ==============================================================================
+# CREATURE RANK OVERRIDES & DYNAMIC OVERWORLD PROMOTION
+# ==============================================================================
+#
+#    GlobalScaling.ForceBossCreatures
+#        Description: Legacy list of creature Entry IDs promoted to BossNonSkull (Rank 2).
+#                     Kept for backwards compatibility; overridden by ForceCreatureRanks.
+#                     Promotes untagged optional dungeon bosses & mini-bosses to BossNonSkull (Level 83 + Boss Scale).
+#        Default:     "642,6021,6215,7023,7274,7359,7604,7605,7606,7607,7608,7797,13233,13596,9025,9026,9031,9041,9042,9056,9033,11143,17307,17536"
+#
+#    GlobalScaling.ForceCreatureRanks
+#        Description: Explicitly forces specific creature Entry IDs to a target scaling rank.
+#                     Works in Overworld, Dungeons, and Raids.
+#                     Format: "EntryID Rank, EntryID Rank, ..."
+#                     Ranks:
+#                       0 = Normal (Overworld) / Trash (Instance)
+#                       1 = Elite (Overworld) / Commander (Instance)
+#                       2 = RareElite (Overworld) / BossNonSkull (Instance)
+#                       3 = Boss / World Boss (Overworld) / BossSkull (Instance)
+#                       4 = Rare (Overworld)
+#                       5 = Trigger
+#        Example:     "7023 2, 448 3, 6 1"
+#        Default:     ""
+#
+
 GlobalScaling.ForceBossCreatures = "642,6021,6215,7023,7274,7359,7604,7605,7606,7607,7608,7797,13233,13596,9025,9026,9031,9041,9042,9056,9033,11143,17307,17536"
+GlobalScaling.ForceCreatureRanks = ""
+
+#
+#    GlobalScaling.Overworld.DynamicRank.Enable
+#        Description: Enables global dynamic rank promotion in the Overworld.
+#                     Can also be toggled live in-game with `.gscaling promote` commands.
+#                     Never downgrades higher ranks, never chains Normal -> Elite -> Boss,
+#                     and strictly excludes triggers and non-attackable/unselectable utility NPCs.
+#        Default:     0 - (Disabled)
+#                     1 - (Enabled)
+#
+#    GlobalScaling.Overworld.DynamicRank.AffectInstances
+#        Description: Allow dynamic rank promotion inside Dungeons and Raids.
+#        Default:     0 - (Overworld only - Recommended)
+#                     1 - (Allow in Dungeons and Raids)
+#
+#    GlobalScaling.Overworld.DynamicRank.AffectCityNPCs
+#        Description: Allow dynamic rank promotion to affect city and faction NPCs
+#                     (guards, civilians, vendors, faction officers, etc.) for improvised
+#                     capital city raids. Triggers and non-attackable utility NPCs remain excluded.
+#                     Can also be toggled live in-game with `.gscaling promote city [on|off]`.
+#        Default:     0 - (Excluded - Recommended)
+#                     1 - (Allow city/faction NPCs to be promoted)
+#
+#    GlobalScaling.Overworld.DynamicRank.PromoteNormalToElite
+#        Description: Promotes Normal (0) creatures to Elite (1), and Rare (4) to RareElite (2).
+#                     Existing Elite (1), RareElite (2), and Boss (3) creatures remain untouched.
+#        Default:     0 - (Disabled)
+#                     1 - (Enabled)
+#
+#    GlobalScaling.Overworld.DynamicRank.PromoteEliteToBoss
+#        Description: Promotes Elite (1) and RareElite (2) creatures to Boss / Skull (3).
+#                     When combined with PromoteNormalToElite, Normal mobs become Elites
+#                     and Elites become Bosses (improvised overworld dungeon/raid).
+#        Default:     0 - (Disabled)
+#                     1 - (Enabled)
+#
+#    GlobalScaling.Overworld.DynamicRank.DefaultRadius
+#        Description: Default radius (in yards) used by `.gscaling promote area` when no radius is specified.
+#        Default:     150.0
+#
+
+GlobalScaling.Overworld.DynamicRank.Enable = 0
+GlobalScaling.Overworld.DynamicRank.AffectInstances = 0
+GlobalScaling.Overworld.DynamicRank.AffectCityNPCs = 0
+GlobalScaling.Overworld.DynamicRank.PromoteNormalToElite = 0
+GlobalScaling.Overworld.DynamicRank.PromoteEliteToBoss = 0
+GlobalScaling.Overworld.DynamicRank.DefaultRadius = 150.0
 
 # ==============================================================================
 # CATCH-UP (LATE EXPANSION BOOST)
