@@ -193,49 +193,49 @@ GlobalScaling.Rank.Normal.Gold = 1.0
 GlobalScaling.Rank.Normal.Heal = 1.0
 GlobalScaling.Rank.Normal.DoT = 1.0
 
-GlobalScaling.Rank.Elite.LevelBonus = 1
-GlobalScaling.Rank.Elite.HP = 8
-GlobalScaling.Rank.Elite.Mana = 1.2
-GlobalScaling.Rank.Elite.Damage = 9
-GlobalScaling.Rank.Elite.Spell = 5
-GlobalScaling.Rank.Elite.Armor = 1.0
-GlobalScaling.Rank.Elite.Resistance = 1.0
-GlobalScaling.Rank.Elite.Gold = 2.0
-GlobalScaling.Rank.Elite.Heal = 5
-GlobalScaling.Rank.Elite.DoT = 5
-
-GlobalScaling.Rank.RareElite.LevelBonus = 2
-GlobalScaling.Rank.RareElite.HP = 8
-GlobalScaling.Rank.RareElite.Mana = 1.5
-GlobalScaling.Rank.RareElite.Damage = 5
-GlobalScaling.Rank.RareElite.Spell = 4
-GlobalScaling.Rank.RareElite.Armor = 1.0
-GlobalScaling.Rank.RareElite.Resistance = 1.0
-GlobalScaling.Rank.RareElite.Gold = 3.0
-GlobalScaling.Rank.RareElite.Heal = 4
-GlobalScaling.Rank.RareElite.DoT = 4
-
-GlobalScaling.Rank.Boss.LevelBonus = 3
-GlobalScaling.Rank.Boss.HP = 8
-GlobalScaling.Rank.Boss.Mana = 2
-GlobalScaling.Rank.Boss.Damage = 5
-GlobalScaling.Rank.Boss.Spell = 4
-GlobalScaling.Rank.Boss.Armor = 1.0
-GlobalScaling.Rank.Boss.Resistance = 1.0
-GlobalScaling.Rank.Boss.Gold = 5.0
-GlobalScaling.Rank.Boss.Heal = 4
-GlobalScaling.Rank.Boss.DoT = 4
-
 GlobalScaling.Rank.Rare.LevelBonus = 1
-GlobalScaling.Rank.Rare.HP = 8
+GlobalScaling.Rank.Rare.HP = 3.0
 GlobalScaling.Rank.Rare.Mana = 1.2
-GlobalScaling.Rank.Rare.Damage = 5
-GlobalScaling.Rank.Rare.Spell = 4
+GlobalScaling.Rank.Rare.Damage = 2.5
+GlobalScaling.Rank.Rare.Spell = 2.0
 GlobalScaling.Rank.Rare.Armor = 1.0
 GlobalScaling.Rank.Rare.Resistance = 1.0
 GlobalScaling.Rank.Rare.Gold = 2.0
-GlobalScaling.Rank.Rare.Heal = 4
-GlobalScaling.Rank.Rare.DoT = 4
+GlobalScaling.Rank.Rare.Heal = 2.0
+GlobalScaling.Rank.Rare.DoT = 2.0
+
+GlobalScaling.Rank.Elite.LevelBonus = 1
+GlobalScaling.Rank.Elite.HP = 5.0
+GlobalScaling.Rank.Elite.Mana = 1.3
+GlobalScaling.Rank.Elite.Damage = 4.5
+GlobalScaling.Rank.Elite.Spell = 3.0
+GlobalScaling.Rank.Elite.Armor = 1.0
+GlobalScaling.Rank.Elite.Resistance = 1.0
+GlobalScaling.Rank.Elite.Gold = 2.5
+GlobalScaling.Rank.Elite.Heal = 3.0
+GlobalScaling.Rank.Elite.DoT = 3.0
+
+GlobalScaling.Rank.RareElite.LevelBonus = 2
+GlobalScaling.Rank.RareElite.HP = 9.0
+GlobalScaling.Rank.RareElite.Mana = 1.6
+GlobalScaling.Rank.RareElite.Damage = 6.5
+GlobalScaling.Rank.RareElite.Spell = 4.0
+GlobalScaling.Rank.RareElite.Armor = 1.0
+GlobalScaling.Rank.RareElite.Resistance = 1.0
+GlobalScaling.Rank.RareElite.Gold = 3.5
+GlobalScaling.Rank.RareElite.Heal = 4.0
+GlobalScaling.Rank.RareElite.DoT = 4.0
+
+GlobalScaling.Rank.Boss.LevelBonus = 3
+GlobalScaling.Rank.Boss.HP = 15.0
+GlobalScaling.Rank.Boss.Mana = 2.0
+GlobalScaling.Rank.Boss.Damage = 8.5
+GlobalScaling.Rank.Boss.Spell = 5.0
+GlobalScaling.Rank.Boss.Armor = 1.0
+GlobalScaling.Rank.Boss.Resistance = 1.0
+GlobalScaling.Rank.Boss.Gold = 5.0
+GlobalScaling.Rank.Boss.Heal = 5.0
+GlobalScaling.Rank.Boss.DoT = 5.0
 
 GlobalScaling.Rank.Trigger.LevelBonus = 0
 GlobalScaling.Rank.Trigger.HP = 1.0
@@ -247,6 +247,28 @@ GlobalScaling.Rank.Trigger.Resistance = 1.0
 GlobalScaling.Rank.Trigger.Gold = 0.0
 GlobalScaling.Rank.Trigger.Heal = 1.0
 GlobalScaling.Rank.Trigger.DoT = 1.0
+
+# ==============================================================================
+# ELEMENTAL MELEE & ELEMENTAL WEAPON-SPELL ARMOR-BYPASS COMPENSATION
+# ==============================================================================
+#
+#    GlobalScaling.ElementalMeleeMult
+#        Description: Armor-bypass compensation multiplier applied to melee auto-attacks
+#                     of creatures whose native damage school is non-physical (dmgschool != 0,
+#                     e.g. Fire/Nature/Frost/Shadow elementals).
+#                     Does not affect CustomCreatures, caster spells, or unscaled WotLK 80 mobs.
+#        Default:     0.38 (Set to 1.0 to disable)
+#
+#    GlobalScaling.ElementalWeaponSpellMult
+#        Description: Armor-bypass compensation multiplier applied to non-physical weapon-damage
+#                     spells (SPELL_EFFECT_WEAPON_DAMAGE / NORMALIZED / PERCENT, e.g. Poisoned Harpoon)
+#                     cast by physical-melee creatures whose raw weapon damage is scaled for tank armor.
+#                     Does not affect standard caster spells (Fireball, Frostbolt, etc.) or CustomDamageSpells.
+#        Default:     0.38 (Set to 1.0 to disable)
+#
+
+GlobalScaling.ElementalMeleeMult = 0.38
+GlobalScaling.ElementalWeaponSpellMult = 0.38
 
 # ==============================================================================
 # CUSTOM OVERRIDES & WORLD BOSSES
