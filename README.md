@@ -197,7 +197,7 @@ In AzerothCore (`creature_template.dmgschool != 0`), a few elemental bosses deal
 * Elemental melee auto-attacks **completely bypass armor (0% physical mitigation)**. When they inherit the standard instance `Damage` multiplier, the tank takes the raw unmitigated value on every swing.
 
 **Solution:**
-To preserve their unique elemental mechanics (encouraging players to use Nature/Fire/Frost/Shadow Resistance buffs, totems, auras, or gear) without letting them one-shot tanks, assign them a dedicated `Dmg` multiplier in `GlobalScaling.CustomCreatures` inside `mod_global_scaling.conf` (typically **40% to 50%** of the instance's standard boss `Damage` multiplier):
+As of the latest update, **`GlobalScaling.ElementalMeleeMult`** (default `0.38`) automatically compensates elemental melee auto-attacks across all instances and the Overworld without any manual setup. For specific iconic bosses where you want exact custom tuning (overriding the global `ElementalMeleeMult` automatically), you can still assign them dedicated values in `GlobalScaling.CustomCreatures`:
 
 ```ini
 # Format: "EntryID BaseLvl HP Mana Dmg Spell Armor Res Gold Heal DoT"
