@@ -193,6 +193,8 @@ namespace GlobalScaleConfig
     std::unordered_map<uint64, std::unordered_map<uint32, uint64>> playerSentVisualRanks;
 
     float MultGeneral = 1.0f, MultOverworld = 1.0f;
+    float ElementalMeleeMult = 0.38f;
+    float ElementalWeaponSpellMult = 0.38f;
 
     std::set<uint32> ExcludedMaps;
     std::set<uint32> ExcludedCreatures;
@@ -718,6 +720,8 @@ namespace GlobalScaleConfig
 
             MultGeneral = sConfigMgr->GetOption<float>("GlobalScaling.Mult.General", 1.0f);
             MultOverworld = sConfigMgr->GetOption<float>("GlobalScaling.Mult.Overworld", 1.0f);
+            ElementalMeleeMult = sConfigMgr->GetOption<float>("GlobalScaling.ElementalMeleeMult", 0.38f);
+            ElementalWeaponSpellMult = sConfigMgr->GetOption<float>("GlobalScaling.ElementalWeaponSpellMult", 0.38f);
 
             ExpansionMult[0] = {
                 sConfigMgr->GetOption<float>("GlobalScaling.Expansion.Vanilla.HP", 1.0f),
@@ -1087,6 +1091,7 @@ namespace GlobalScaleConfig
         uint32 catchUpTBCMinLevel = 58;
         uint32 catchUpTBCMaxLevel = 70;
         float catchUpTBCMaxBonus = 1.45f;
+        float elementalMeleeMult = 0.38f;
         float scaleMult = 1.0f;
 
         {
@@ -1104,6 +1109,7 @@ namespace GlobalScaleConfig
                 if (ctx.IsDungeon && !AffectDungeons) isEligible = false;
                 if (ctx.IsRaid && !AffectRaids) isEligible = false;
                 visualRankUpdateEnable = VisualRankUpdateEnable;
+                elementalMeleeMult = ElementalMeleeMult;
 
                 baseLevel = ctx.IsRaid ? RaidBaseLevel : (ctx.IsDungeon ? DungeonBaseLevel : BaseLevel);
                 auto itCustom = CustomCreatures.find(masterEntry);
@@ -1497,6 +1503,16 @@ namespace GlobalScaleConfig
         if (alreadyScaled || ctx.Mults.Damage != 1.0f || intrinsicDmgScale != 1.0f)
         {
             float totalDmgMult = intrinsicDmgScale * ctx.Mults.Damage;
+
+            // Compensate armor-bypassing elemental auto-attacks (dmgschool != Physical) when melee is scaled up.
+            // Excludes CustomCreatures (assumed manually tuned) and untouched level 80 WotLK mobs (totalDmgMult <= 1.05).
+            if (cInfo->dmgschool != SPELL_SCHOOL_NORMAL &&
+                ctx.RankSource != "CustomCreatures" &&
+                elementalMeleeMult != 1.0f &&
+                totalDmgMult > 1.05f)
+            {
+                totalDmgMult = std::max(1.0f, totalDmgMult * elementalMeleeMult);
+            }
 
             float minDmg       = baseStats.MinDmg * totalDmgMult;
             float maxDmg       = baseStats.MaxDmg * totalDmgMult;
@@ -1981,6 +1997,7 @@ bool global_scaling_commandscript::HandleScalingInfoCommand(ChatHandler* handler
 
     bool enable, dungeons, raids, dynEnable, dynTrash, dynElite, dynCity, dynInst, visualUpdate;
     uint32 owLvl, dunLvl, raidLvl, minLvl, delay;
+    float elemMelee, elemWeaponSpell;
     size_t zoneCount, forceRankCount;
 
     {
@@ -1994,6 +2011,8 @@ bool global_scaling_commandscript::HandleScalingInfoCommand(ChatHandler* handler
         minLvl = GlobalScaleConfig::MinNativeLevel;
         delay = GlobalScaleConfig::InstanceScalingDelay;
         visualUpdate = GlobalScaleConfig::VisualRankUpdateEnable;
+        elemMelee = GlobalScaleConfig::ElementalMeleeMult;
+        elemWeaponSpell = GlobalScaleConfig::ElementalWeaponSpellMult;
         dynEnable = GlobalScaleConfig::DynamicRankEnable;
         dynTrash = GlobalScaleConfig::DynamicRankPromoteNormalToElite;
         dynElite = GlobalScaleConfig::DynamicRankPromoteEliteToBoss;
@@ -2011,6 +2030,7 @@ bool global_scaling_commandscript::HandleScalingInfoCommand(ChatHandler* handler
         visualUpdate ? "ON" : "OFF");
     handler->PSendSysMessage("Base Levels -> OW: {} | Dungeon: {} | Raid: {}", owLvl, dunLvl, raidLvl);
     handler->PSendSysMessage("Min Native Level Floor: {} | Instance Scaling Delay: {} ms | Forced Ranks: {}", minLvl, delay, forceRankCount);
+    handler->PSendSysMessage("Elemental Armor-Bypass Mults -> Melee: {:.2f} | WeaponSpell: {:.2f}", elemMelee, elemWeaponSpell);
     handler->PSendSysMessage("Overworld Dynamic Rank -> Global: {} (Trash->Elite: {} | Elite->Boss: {}) | City NPCs: {} | Active Areas: {} | Affect Instances: {}",
         dynEnable ? "ON" : "OFF",
         dynTrash ? "ON" : "OFF",
@@ -2041,9 +2061,11 @@ bool global_scaling_commandscript::HandleScalingStatusCommand(ChatHandler* handl
     uint32 masterEntry = creature->GetEntry();
     GlobalScaleConfig::CreatureScaleContext ctx;
     bool isCustom = false;
+    float elemMeleeMult = 1.0f;
     {
         std::shared_lock<std::shared_mutex> configLock(GlobalScaleConfig::ConfigRWLock);
         ctx = GlobalScaleConfig::GetCreatureScaleContext(creature, cInfo, hasDynRankOverride, dynRankOverride);
+        elemMeleeMult = GlobalScaleConfig::ElementalMeleeMult;
         isCustom = (GlobalScaleConfig::CustomCreatures.find(masterEntry) != GlobalScaleConfig::CustomCreatures.end()) ||
                    (GlobalScaleConfig::CustomCreatures.find(cInfo->Entry) != GlobalScaleConfig::CustomCreatures.end());
     }
@@ -2054,6 +2076,7 @@ bool global_scaling_commandscript::HandleScalingStatusCommand(ChatHandler* handl
     bool isInstance = ctx.IsRaid || ctx.IsDungeon;
     std::string env = ctx.IsRaid ? "Raid" : (ctx.IsDungeon ? "Dungeon" : "Overworld");
     if (isCustom) env += " [CUSTOM MOB]";
+    if (cInfo->dmgschool != SPELL_SCHOOL_NORMAL) env += " [ELEMENTAL MELEE]";
 
     handler->PSendSysMessage("Environment: {} | Level: {} (Bonus: {}) | Exp: {}", env, creature->GetLevel(), ctx.Rank.LevelBonus, ctx.Expansion);
     handler->PSendSysMessage("Rank -> Native: {} | Effective: {} [{}]",
@@ -2064,6 +2087,8 @@ bool global_scaling_commandscript::HandleScalingStatusCommand(ChatHandler* handl
         ctx.Rank.Stats.HP, ctx.Rank.Stats.Damage, ctx.Rank.Stats.Spell, ctx.Rank.Stats.DoT, ctx.Rank.Stats.Armor);
     handler->PSendSysMessage("Total Mults -> HP: {:.2f} | Melee: {:.2f} | Spell: {:.2f} | DoT: {:.2f} | Armor: {:.2f}",
         ctx.Mults.HP, ctx.Mults.Damage, ctx.Mults.Spell, ctx.Mults.DoT, ctx.Mults.Armor);
+    if (cInfo->dmgschool != SPELL_SCHOOL_NORMAL && !isCustom)
+        handler->PSendSysMessage("Elemental Melee School: {} (Compensation Mult: {:.2f})", cInfo->dmgschool, elemMeleeMult);
     handler->PSendSysMessage("Final Stats -> Health: {} | Armor: {} | AP: {} | Scale: {:.2f}",
         creature->GetMaxHealth(), (uint32)creature->GetArmor(), creature->GetUInt32Value(UNIT_FIELD_ATTACK_POWER), creature->GetFloatValue(OBJECT_FIELD_SCALE_X));
     return true;
@@ -2559,6 +2584,7 @@ void Global_Scaling_UnitScript::ModifySpellDamageTaken(Unit* target, Unit* attac
 
     float intrinsicSpellScale = 1.0f;
     uint32 nativeLevel = 1;
+    bool isMeleeScaledUp = false;
     {
         std::shared_lock<std::shared_mutex> lock(GlobalScaleConfig::CacheMutex);
         auto itCache = GlobalScaleConfig::creatureBaseStatsCache.find(guid);
@@ -2566,6 +2592,7 @@ void Global_Scaling_UnitScript::ModifySpellDamageTaken(Unit* target, Unit* attac
         {
             intrinsicSpellScale = itCache->second.IntrinsicSpellScale;
             nativeLevel = itCache->second.NativeLevel;
+            isMeleeScaledUp = (itCache->second.ScaledMinDmg > itCache->second.MinDmg * 1.05f);
         }
     }
 
@@ -2576,10 +2603,12 @@ void Global_Scaling_UnitScript::ModifySpellDamageTaken(Unit* target, Unit* attac
     bool hasCustomOverride = false;
     float customSpellMult = 1.0f;
     float rankMult = 1.0f;
+    float elementalWeaponSpellMult = 0.38f;
 
     {
         std::shared_lock<std::shared_mutex> configLock(GlobalScaleConfig::ConfigRWLock);
         isEnabled = GlobalScaleConfig::Enable;
+        elementalWeaponSpellMult = GlobalScaleConfig::ElementalWeaponSpellMult;
 
         if (isEnabled)
         {
@@ -2622,6 +2651,7 @@ void Global_Scaling_UnitScript::ModifySpellDamageTaken(Unit* target, Unit* attac
     if (!isEnabled) return;
 
     bool isWeaponBasedSpell = false;
+    bool usesSpellSchoolForWeaponDmg = false;
     int32 nativeSpellDmg = 0;
 
     if (spellInfo)
@@ -2652,12 +2682,18 @@ void Global_Scaling_UnitScript::ModifySpellDamageTaken(Unit* target, Unit* attac
                 return;
             }
 
+            if (spellInfo->Effects[i].Effect == SPELL_EFFECT_WEAPON_DAMAGE_NOSCHOOL)
+            {
+                isWeaponBasedSpell = true;
+                break;
+            }
+
             if (spellInfo->Effects[i].Effect == SPELL_EFFECT_WEAPON_DAMAGE ||
-                spellInfo->Effects[i].Effect == SPELL_EFFECT_WEAPON_DAMAGE_NOSCHOOL ||
                 spellInfo->Effects[i].Effect == SPELL_EFFECT_NORMALIZED_WEAPON_DMG ||
                 spellInfo->Effects[i].Effect == SPELL_EFFECT_WEAPON_PERCENT_DAMAGE)
             {
                 isWeaponBasedSpell = true;
+                usesSpellSchoolForWeaponDmg = true;
                 break;
             }
 
@@ -2687,17 +2723,36 @@ void Global_Scaling_UnitScript::ModifySpellDamageTaken(Unit* target, Unit* attac
         }
     }
 
-    float dynamicScale = isWeaponBasedSpell ? 1.0f : std::max(1.0f, intrinsicSpellScale);
-    float totalSpellMult = hasCustomOverride ? customSpellMult : (dynamicScale * rankMult);
+    CreatureTemplate const* cInfo = creature->GetCreatureTemplate();
+    bool isElementalWeaponSpell = usesSpellSchoolForWeaponDmg &&
+        isMeleeScaledUp &&
+        spellInfo &&
+        cInfo &&
+        (spellInfo->SchoolMask & SPELL_SCHOOL_MASK_NORMAL) == 0 &&
+        cInfo->dmgschool == SPELL_SCHOOL_NORMAL;
 
-    if ((!isWeaponBasedSpell || hasCustomOverride) && totalSpellMult != 1.0f)
+    if (hasCustomOverride)
     {
-        // Prevents double-dipping on hybrid/knockback/debuff spells where AzerothCore already injected
-        // scaled weapon damage or level 83 RealPointsPerLevel into `damage` before ModifySpellDamageTaken
-        if (!hasCustomOverride && nativeSpellDmg > 5 && damage > nativeSpellDmg * 2)
-            damage = static_cast<int32>(nativeSpellDmg * totalSpellMult);
-        else
-            damage = static_cast<int32>(damage * totalSpellMult);
+        if (customSpellMult != 1.0f)
+            damage = static_cast<int32>(damage * customSpellMult);
+    }
+    else if (isElementalWeaponSpell)
+    {
+        if (elementalWeaponSpellMult != 1.0f)
+            damage = static_cast<int32>(damage * elementalWeaponSpellMult);
+    }
+    else if (!isWeaponBasedSpell)
+    {
+        float totalSpellMult = std::max(1.0f, intrinsicSpellScale) * rankMult;
+        if (totalSpellMult != 1.0f)
+        {
+            // Prevents double-dipping on hybrid/knockback/debuff spells where AzerothCore already injected
+            // scaled weapon damage or level 83 RealPointsPerLevel into `damage` before ModifySpellDamageTaken
+            if (nativeSpellDmg > 5 && damage > nativeSpellDmg * 2)
+                damage = static_cast<int32>(nativeSpellDmg * totalSpellMult);
+            else
+                damage = static_cast<int32>(damage * totalSpellMult);
+        }
     }
 }
 
