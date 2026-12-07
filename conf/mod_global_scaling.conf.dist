@@ -9,7 +9,7 @@ GlobalScaling.AffectRaids = 1
 GlobalScaling.BaseLevel = 80
 GlobalScaling.Dungeon.BaseLevel = 80
 GlobalScaling.Raid.BaseLevel = 80
-GlobalScaling.MinNativeLevel = 14    
+GlobalScaling.MinNativeLevel = 18
 GlobalScaling.Instance.ScalingDelay = 1000
 GlobalScaling.PeriodicCheckInterval = 1000
 GlobalScaling.UpdateDistance = 150.0
@@ -91,6 +91,15 @@ GlobalScaling.Overworld.DynamicRank.AffectCityNPCs = 0
 GlobalScaling.Overworld.DynamicRank.PromoteNormalToElite = 0
 GlobalScaling.Overworld.DynamicRank.PromoteEliteToBoss = 0
 GlobalScaling.Overworld.DynamicRank.DefaultRadius = 150.0
+
+#    GlobalScaling.VisualRankUpdate.Enable
+#        Description: Sends modified SMSG_CREATURE_QUERY_RESPONSE packets to nearby players
+#                     so promoted/overridden creatures display Elite/Rare/Boss portrait frames
+#                     without requiring any client patch or SQL edits.
+#        Default:     1 - (Enabled)
+#                     0 - (Disabled - stats/size only)
+
+GlobalScaling.VisualRankUpdate.Enable = 1
 
 # ==============================================================================
 # CATCH-UP (LATE EXPANSION BOOST)
