@@ -1,22 +1,6 @@
-Addition : Custom Creature Rank Overrides & Dynamic Overworld Promotion 
+## Addition : 
 
-Many Vanilla optional bosses and mini-bosses were originally flagged by Blizzard as standard Elites (rank = 1) rather than Dungeon Bosses in creature_template. Beyond fixing individual bosses, the module now provides full rank override control and a live Dynamic Overworld Promotion system to turn any open world zone, enemy cities, camps, caves or whatever places with high density ... into a makeshift dungeon or raid without modifying your SQL database.
-Per-Creature Rank Overrides (ForceCreatureRanks & ForceBossCreatures)
+## Custom Creature Rank Overrides & Dynamic Overworld Promotion 
 
-    GlobalScaling.ForceCreatureRanks: Explicitly assign any creature Entry ID to a specific scaling rank across Overworld, Dungeons, and Raids ("EntryID Rank, ..."), supporting ranks 0 (Normal / Trash), 1 (Elite / Commander), 2 (RareElite / BossNonSkull), 3 (Boss / BossSkull), 4 (Rare), and 5 (Trigger).
-    GlobalScaling.ForceBossCreatures: Fully retained for backwards compatibility automatically promotes listed Entry IDs to BossNonSkull (Level 83) with boss stat multipliers and boss visual scale. Entries defined in ForceCreatureRanks take priority.
-    Live In-Game Override: Target any creature and run .gscaling setrank <0-4|normal|elite|rareelite|boss|rare|reset> to dynamically change its scaling rank on the fly.
+## Elemental Melee & Elemental Weapon-Spell Armor-Bypass Compensation 
 
-Dynamic Overworld Rank Promotion (Improvised Overworld Dungeons & Raids)
-
-Turn any Overworld area into a high-stakes dungeon or raid dynamically via config (GlobalScaling.Overworld.DynamicRank.*) or live GM commands:
-
-    Two Independent Promotion Tiers:
-        Trash → Elite (PromoteNormalToElite): Promotes Normal (0) creatures to Elite (1) and Rare (4) creatures to RareElite (2).
-        Elite → Boss (PromoteEliteToBoss): Promotes Elite (1) and RareElite (2) creatures to Skull Boss (3).
-        Combined Mode (both): Regular mobs become Elites and existing Elites become Bosses in the same zone creating an instant improvised Overworld raid.
-    Strict Safeguards:
-        Promotion-Only (No Downgrades & No Chaining): Higher-ranked creatures (such as existing World Bosses or Faction Leaders) are never downgraded, and Normal mobs never chain-jump straight from Normal to Boss.
-        Bug-Free Exclusions: Triggers, invisible/non-selectable/non-attackable utility NPCs, critters, and player-owned pets are strictly excluded. Dungeons and Raids are unaffected by default (AffectInstances = 0).
-        Optional Capital City Raids (AffectCityNPCs): City and faction NPCs (guards, civilians, vendors, faction officers) are excluded by default (0), but can be enabled in the config or live via .gscaling promote city on to turn enemy towns and capitals into improvised raids.
-    Synchronized Visual Scaling & Live Portrait Frames (VisualRankUpdate.Enable = 1): Promoted creatures automatically inherit the matching SizeOverride visual scale for their new effective rank, and the server pushes modified SMSG_CREATURE_QUERY_RESPONSE packets to nearby players so gold Elite dragons, silver Rare dragons, and Boss skulls (??) update in-game with zero client patches or SQL changes. (Note: Re-targeting a creature may be needed if it was already selected during a live command; because WotLK 3.3.5a caches rank per Entry ID, nearby creatures sharing the same Entry temporarily share the frame until reverted.)
