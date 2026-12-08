@@ -69,13 +69,25 @@ Creatures from earlier expansions have fundamentally different base stat budgets
 * **Master & Difficulty Entry Support:** Automatically checks both `creature->GetEntry()` (Master Wowhead ID) and `cInfo->Entry` (`difficulty_entry_1/2/3`) for `CustomCreatures`, `ExcludedCreatures`, `ForceBossCreatures`, `ForceCreatureRanks`, and `SizeOverride.Creatures`.
 * **Corpse & Loot Protection:** Strict `IsAlive() && !isDead()` checks across all events and periodic timers prevent dead creatures from being reset to 1 HP and breaking skinning or loot tables.
 
-### 4. Per-Instance, Per-Difficulty & Per-Rank Granularity
+### 4. Overworld, Per-Instance, Per-Difficulty & Per-Rank Granularity
+
+Scaling multipliers are split between **Overworld** zones and **Instanced** content in `mod_global_scaling.conf.dist`, allowing independent tuning for every creature rank :
+
+#### Overworld (Open World)
+Open-world creatures are scaled globally (or per expansion/continent) by their standard creature rank:
+* **`Normal`** (`rank == 0`) — Standard open-world mobs
+* **`Elite`** (`rank == 1`) — Group quests & outdoor elite zones
+* **`Rare`** (`rank == 4`) — Standard rare spawns
+* **`RareElite`** (`rank == 2`) — Rare elite spawns
+* **`WorldBoss`** (`rank == 3`) — Outdoor raid/world bosses (Skull)
+
+#### Dungeons & Raids (Per-Instance & Per-Difficulty)
 Every single dungeon and raid map ID in Vanilla, TBC, and WotLK is pre-configured in `mod_global_scaling.conf.dist` with 5 distinct rank tiers per difficulty (`0` = Normal / 10M, `1` = Heroic / 25M / 40M, `2` = 10M Heroic, `3` = 25M Heroic):
-* `Trash` (Normal non-elite mobs & minor adds)
-* `Commander` (Standard dungeon/raid Elites, `rank == 1`)
-* `BossNonSkull` (Dungeon bosses & Rare-Elite bosses)
-* `BossSkull` (Raid bosses & World bosses, `rank == 3`)
-* `Trigger` (Environmental hazards & invisible casters)
+* **`Trash`** — Normal non-elite mobs & minor adds
+* **`Commander`** — Standard dungeon/raid elites (`rank == 1`)
+* **`BossNonSkull`** — Dungeon bosses & rare-elite bosses
+* **`BossSkull`** — Raid bosses & skull-level encounters (`rank == 3`)
+* **`Trigger`** — Environmental hazards & invisible casters
 
 ### 5. Custom Overrides (Creatures, Spells, and Visual Model Size)
 Fine-tune specific encounters without recompiling:
