@@ -107,33 +107,56 @@ Turn any Overworld area into a high-stakes dungeon or raid dynamically via confi
   * **Bug-Free Exclusions**: Triggers, invisible/non-selectable/non-attackable utility NPCs, critters, and player-owned pets are strictly excluded. Dungeons and Raids are unaffected by default (`AffectInstances = 0`).
   * **Optional Capital City Raids (`AffectCityNPCs`)**: City and faction NPCs (guards, civilians, vendors, faction officers) are excluded by default (`0`), but can be enabled in the config or live via `.gscaling promote city on` to turn enemy towns and capitals into improvised raids.
 * **Synchronized Visual Scaling & Live Portrait Frames (`VisualRankUpdate.Enable = 1`):** Promoted creatures automatically inherit the matching `SizeOverride` visual scale for their new effective rank, and the server pushes modified `SMSG_CREATURE_QUERY_RESPONSE` packets to nearby players so gold Elite dragons, silver Rare dragons, and Boss skulls (`??`) update in-game with zero client patches or SQL changes. *(Note: Re-targeting a creature may be needed if it was already selected during a live command; because WotLK 3.3.5a caches rank per `Entry ID`, nearby creatures sharing the same Entry temporarily share the frame until reverted.)*
-
-#### Related In-Game Commands
-| Command | Description |
-| :--- | :--- |
-| `.gscaling setrank <0-4\|normal\|elite\|rareelite\|boss\|rare\|reset>` | Forces (or resets) the scaling rank of the currently selected creature. |
-| `.gscaling promote area [radius] [trash\|elite\|both]` | Creates a dynamic promotion zone centered on your position (default `150` yd, `both`) and refreshes creatures immediately. |
-| `.gscaling promote trash [on\|off]` | Toggles global Overworld `Normal -> Elite` (and `Rare -> RareElite`) promotion. |
-| `.gscaling promote elite [on\|off]` | Toggles global Overworld `Elite / RareElite -> Boss` promotion. |
-| `.gscaling promote city [on\|off]` | Toggles whether city and faction NPCs can be promoted by dynamic rank rules. |
-| `.gscaling promote clear` | Clears all active dynamic zones, disables global promotion, and reverts nearby creatures. |
-| `.gscaling promote status` | Displays global promotion settings and all active dynamic area zones. |
-| `.gscaling status` | Shows the selected target's **Native Rank**, **Effective Rank**, and override source alongside final scaled stats. |
  
 ---
 
 ## 🛠️ In-Game Commands
 
-The module provides the `.gscaling` command suite:
+All module commands live under the `.gscaling` prefix.
+
+### General & Diagnostics
 
 | Command | Security | Description |
 | :--- | :--- | :--- |
-| `.gscaling info` | Player | Displays whether Global Scaling is enabled, active environment flags (Dungeons/Raids), base levels, and instance delay. |
-| `.gscaling status` | Player | Displays detailed scaling info for your current target: Entry ID, Environment, Level (+Bonus), Expansion, Rank Multipliers, Total Multipliers, and final Health/Armor. |
-| `.gscaling toggle` | Administrator | Toggles the entire Global Scaling module ON or OFF in real time and immediately updates nearby creatures (reverting or re-applying stats). |
-| `.gscaling update` | Administrator | Forces an immediate re-scaling pass on all creatures within update range (or across the entire dungeon/raid). |
+| `.gscaling info` | `Player` | Displays global module status, Dungeon/Raid toggles, Visual Portrait status, base levels, Elemental armor-bypass multipliers, and Dynamic Rank settings. |
+| `.gscaling status` | `Player` | Inspects your selected target: Master & Difficulty Entry IDs, environment, level (+bonus), expansion, **Native vs. Effective Rank** (and override source), `[ELEMENTAL MELEE]` compensation, final multipliers, Health, Armor, AP, and visual scale. |
+| `.gscaling toggle` | `Administrator` | Enables or disables Global Scaling live and immediately updates nearby creatures (reverting or re-applying stats, visual sizes, and portrait frames). |
+| `.gscaling update` | `Administrator` | Forces an immediate re-scaling and visual portrait refresh on all creatures within `UpdateDistance` (or across the entire dungeon/raid). |
 
-*(Note: Running `.reload config` in-game is also supported and will reload all multipliers from `mod_global_scaling.conf`.)*
+### Rank Overrides & Dynamic Overworld Promotion
+
+| Command | Security | Description |
+| :--- | :--- | :--- |
+| `.gscaling setrank <rank\|reset>` | `Administrator` | Forces the selected creature to a specific rank (`0`/`normal`, `1`/`elite`, `2`/`rareelite`/`miniboss`, `3`/`boss`/`skull`, `4`/`rare`) or clears its override (`reset`). Triggers and utility NPCs are ignored. |
+| `.gscaling promote area [radius] [mode]` | `Administrator` | Creates a dynamic promotion zone centered on you (`10`–`1000` yd, default `150` yd). Modes: `trash` (Normal→Elite, Rare→RareElite), `elite` (Elite/RareElite→Boss), or `both` *(default)*. |
+| `.gscaling promote trash [on\|off]` | `Administrator` | Toggles global Overworld promotion for **Normal → Elite** and **Rare → RareElite** (omitting `on\|off` toggles the current state). |
+| `.gscaling promote elite [on\|off]` | `Administrator` | Toggles global Overworld promotion for **Elite / RareElite → Skull Boss** (omitting `on\|off` toggles the current state). |
+| `.gscaling promote city [on\|off]` | `Administrator` | Toggles whether city and faction NPCs (guards, civilians, vendors, faction officers) are eligible for dynamic promotion. |
+| `.gscaling promote status` | `Player` | Displays global promotion switches (including Dungeon/Raid permissions) and lists all active dynamic area zones with coordinates and radii. |
+| `.gscaling promote clear` | `Administrator` | Clears all active dynamic area zones, disables global Overworld promotion, and reverts nearby creatures and portrait frames to native values. |
+
+### Quick Usage Examples
+
+```text
+# Turn a 200-yard area around you into an improvised Overworld raid (Normal -> Elite, Elite -> Boss)
+.gscaling promote area 200 both
+
+# Turn an enemy capital city into a raid encounter
+.gscaling promote city on
+.gscaling promote area 250 both
+
+# Temporarily promote a single targeted mob into a Skull Boss, then revert it
+.gscaling setrank boss
+.gscaling setrank reset
+
+# Reload edits from mod_global_scaling.conf and apply them immediately to nearby mobs
+.reload config
+.gscaling update
+```
+
+> **Notes:**
+> * **Live Config Reloads:** Running `.reload config` reloads all settings from `mod_global_scaling.conf`; follow it with `.gscaling update` to refresh already-spawned nearby creatures right away.
+> * **Portrait Frame Refresh:** When `VisualRankUpdate.Enable = 1`, portrait borders (gold/silver dragons and boss skulls) update automatically via server packets—if a creature was already selected when you ran a command, simply deselect and re-target it to refresh its unit frame.
 
 ---
 
