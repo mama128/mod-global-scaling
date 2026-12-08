@@ -99,12 +99,12 @@ GlobalScaling.ForceCreatureRanks = ""
 #                     0 - (Disabled - stats/size only)
 #
 
-GlobalScaling.Overworld.DynamicRank.Enable = 1
+GlobalScaling.Overworld.DynamicRank.Enable = 0
 GlobalScaling.Overworld.DynamicRank.AffectDungeons = 0
 GlobalScaling.Overworld.DynamicRank.AffectRaids = 0
-GlobalScaling.Overworld.DynamicRank.AffectCityNPCs = 1
-GlobalScaling.Overworld.DynamicRank.PromoteNormalToElite = 1
-GlobalScaling.Overworld.DynamicRank.PromoteEliteToBoss = 1
+GlobalScaling.Overworld.DynamicRank.AffectCityNPCs = 0
+GlobalScaling.Overworld.DynamicRank.PromoteNormalToElite = 0
+GlobalScaling.Overworld.DynamicRank.PromoteEliteToBoss = 0
 GlobalScaling.Overworld.DynamicRank.DefaultRadius = 150.0
 GlobalScaling.VisualRankUpdate.Enable = 1
 
