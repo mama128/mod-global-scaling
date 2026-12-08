@@ -1,5 +1,5 @@
 [worldserver]
-[GlobalScaling]
+
 # ==============================================================================
 # MAIN CORE CONFIGURATION
 # ==============================================================================
@@ -54,13 +54,20 @@ GlobalScaling.ForceCreatureRanks = ""
 #        Default:     0 - (Disabled)
 #                     1 - (Enabled)
 #
-#    GlobalScaling.Overworld.DynamicRank.AffectInstances
-#        Description: Allow dynamic rank promotion inside Dungeons and Raids.
-#        Default:     0 - (Overworld only - Recommended)
-#                     1 - (Allow in Dungeons and Raids)
+#    GlobalScaling.Overworld.DynamicRank.AffectDungeons
+#        Description: Allows dynamic rank promotion (global flags and `.gscaling promote area`)
+#                     to also affect creatures inside 5-man Dungeons.
+#        Default:     0 - (Disabled - Recommended)
+#                     1 - (Enabled)
+#
+#    GlobalScaling.Overworld.DynamicRank.AffectRaids
+#        Description: Allows dynamic rank promotion (global flags and `.gscaling promote area`)
+#                     to also affect creatures inside Raids.
+#        Default:     0 - (Disabled - Recommended)
+#                     1 - (Enabled)
 #
 #    GlobalScaling.Overworld.DynamicRank.AffectCityNPCs
-#        Description: Allow dynamic rank promotion to affect city and faction NPCs
+#        Description: Allows dynamic rank promotion to affect city and faction NPCs
 #                     (guards, civilians, vendors, faction officers, etc.) for improvised
 #                     capital city raids. Triggers and non-attackable utility NPCs remain excluded.
 #                     Can also be toggled live in-game with `.gscaling promote city [on|off]`.
@@ -84,21 +91,21 @@ GlobalScaling.ForceCreatureRanks = ""
 #        Description: Default radius (in yards) used by `.gscaling promote area` when no radius is specified.
 #        Default:     150.0
 #
-
-GlobalScaling.Overworld.DynamicRank.Enable = 0
-GlobalScaling.Overworld.DynamicRank.AffectInstances = 0
-GlobalScaling.Overworld.DynamicRank.AffectCityNPCs = 0
-GlobalScaling.Overworld.DynamicRank.PromoteNormalToElite = 0
-GlobalScaling.Overworld.DynamicRank.PromoteEliteToBoss = 0
-GlobalScaling.Overworld.DynamicRank.DefaultRadius = 150.0
-
 #    GlobalScaling.VisualRankUpdate.Enable
 #        Description: Sends modified SMSG_CREATURE_QUERY_RESPONSE packets to nearby players
 #                     so promoted/overridden creatures display Elite/Rare/Boss portrait frames
 #                     without requiring any client patch or SQL edits.
 #        Default:     1 - (Enabled)
 #                     0 - (Disabled - stats/size only)
+#
 
+GlobalScaling.Overworld.DynamicRank.Enable = 1
+GlobalScaling.Overworld.DynamicRank.AffectDungeons = 0
+GlobalScaling.Overworld.DynamicRank.AffectRaids = 0
+GlobalScaling.Overworld.DynamicRank.AffectCityNPCs = 1
+GlobalScaling.Overworld.DynamicRank.PromoteNormalToElite = 1
+GlobalScaling.Overworld.DynamicRank.PromoteEliteToBoss = 1
+GlobalScaling.Overworld.DynamicRank.DefaultRadius = 150.0
 GlobalScaling.VisualRankUpdate.Enable = 1
 
 # ==============================================================================
@@ -113,7 +120,7 @@ GlobalScaling.CatchUp.Vanilla.MaxBonus = 1.6
 
 GlobalScaling.CatchUp.TBC.MinLevel = 58
 GlobalScaling.CatchUp.TBC.MaxLevel = 70
-GlobalScaling.CatchUp.TBC.MaxBonus = 1
+GlobalScaling.CatchUp.TBC.MaxBonus = 1.0
 
 # ==============================================================================
 # EXPONENTIAL CURVES (MATH EXPONENT PER EXPANSION)
@@ -143,7 +150,9 @@ GlobalScaling.Exponent.WotLK.Heal = 2.20
 GlobalScaling.Exponent.WotLK.DoT = 2.20
 
 # ==============================================================================
-# GLOBAL MULTIPLIERS (OVERWORLD ONLY)
+# GLOBAL & OVERWORLD MULTIPLIERS
+# Note: Mult.General applies globally (Overworld + Instances).
+#       Mult.Overworld and Expansion.* apply to Overworld only.
 # ==============================================================================
 GlobalScaling.Mult.General = 1.0
 GlobalScaling.Mult.Overworld = 1.0
@@ -274,50 +283,45 @@ GlobalScaling.ElementalWeaponSpellMult = 0.38
 # CUSTOM OVERRIDES & WORLD BOSSES
 # Calibrated to match ICC 25HM / Halion 25HM equivalent difficulty level.
 # Format: "EntryID BaseLvl HP Mana Dmg Spell Armor Res Gold Heal DoT"
-# Includes: Kazzak (18728), Doomwalker (17711), Azuregos (6109), 
+# Includes: Kazzak (18728), Doomwalker (17711), Azuregos (6109),
 # Dragons of Nightmare (14887, 14888, 14889, 14890), Emeriss/Taerar/etc (18338),
 # and Elemental Melee Bosses: Noxxion (13282), Lord Incendius (9017),
 # Pyroguard Emberseer (9816), Hydrospawn (13280), Baron Geddon (12056),
 # Viscidus (15299), Pandemonius N/H (18341, 20604), Hydross the Unstable (21216)
 # ==============================================================================
 # 1. GlobalScaling.CustomCreatures
-# Description: Allows overriding the statistics of a specific NPC or boss 
+# Description: Allows overriding the statistics of a specific NPC or boss
 # identified by its Entry ID, regardless of its zone.
 # Format: "EntryID BaseLvl HP Mana Dmg Spell Armor Res Gold Heal DoT"
-# Example: Adjust a specific boss (e.g., ID 18728) :
-GlobalScaling.CustomCreatures = "18728 83 35.0 10.0 2.5 2.5 1.0 1.0 5.0 2.5 2.5,17711 83 20.0 10.0 2.6 2.6 1.0 1.0 5.0 2.6 2.6,6109 83 22.0 10.0 2.2 2.2 1.0 1.0 5.0 2.2 2.2,18338 83 22.0 10.0 2.2 2.2 1.0 1.0 5.0 2.2 2.2,14887 83 18.0 10.0 2.4 2.4 1.0 1.0 5.0 2.4 2.4,14888 83 18.0 10.0 2.4 2.4 1.0 1.0 5.0 2.4 2.4,14889 83 18.0 10.0 2.4 2.4 1.0 1.0 5.0 2.4 2.4,14890 83 18.0 10.0 2.4 2.4 1.0 1.0 5.0 2.4 2.4,18728 83 35.0 10.0 2.5 2.5 1.0 1.0 5.0 1.5 1.5,17711 83 20.0 10.0 2.6 2.6 1.0 1.0 5.0 1.5 1.5,6109 83 22.0 10.0 2.2 2.2 1.0 1.0 5.0 1.5 1.5,18338 83 22.0 10.0 2.2 2.2 1.0 1.0 5.0 1.5 1.5,14887 83 18.0 10.0 2.4 2.4 1.0 1.0 5.0 1.5 1.5,14888 83 18.0 10.0 2.4 2.4 1.0 1.0 5.0 1.5 1.5,14889 83 18.0 10.0 2.4 2.4 1.0 1.0 5.0 1.5 1.5,14890 83 18.0 10.0 2.4 2.4 1.0 1.0 5.0 1.5 1.5,13282 83 22.0 7.0 10.0 10.5 1.0 1.0 2.0 10.5 20.0,9017 83 17.0 7.0 10.5 4.5 1.0 1.0 2.0 4.5 2.6,9816 83 16.0 7.0 9.5 4.0 1.0 1.0 2.0 4.0 2.5,13280 83 16.0 7.0 10.0 4.0 1.0 1.0 2.0 4.0 2.5,12056 83 85.0 5.5 7.5 2.5 1.0 1.0 2.5 2.5 1.8,15299 83 55.0 5.5 6.5 2.0 1.0 1.0 2.5 2.0 1.5,18341 83 12.0 7.0 2.8 3.0 1.0 1.0 2.0 3.0 2.0,20604 83 9.0 7.0 2.6 3.0 1.0 1.0 2.0 3.0 2.0,21216 83 16.0 1.5 2.2 2.0 1.0 1.0 2.5 2.0 1.5"
+GlobalScaling.CustomCreatures = "18728 83 35.0 10.0 2.5 2.5 1.0 1.0 5.0 1.5 1.5,17711 83 20.0 10.0 2.6 2.6 1.0 1.0 5.0 1.5 1.5,6109 83 22.0 10.0 2.2 2.2 1.0 1.0 5.0 1.5 1.5,18338 83 22.0 10.0 2.2 2.2 1.0 1.0 5.0 1.5 1.5,14887 83 18.0 10.0 2.4 2.4 1.0 1.0 5.0 1.5 1.5,14888 83 18.0 10.0 2.4 2.4 1.0 1.0 5.0 1.5 1.5,14889 83 18.0 10.0 2.4 2.4 1.0 1.0 5.0 1.5 1.5,14890 83 18.0 10.0 2.4 2.4 1.0 1.0 5.0 1.5 1.5,13282 83 22.0 7.0 10.0 10.5 1.0 1.0 2.0 10.5 20.0,9017 83 17.0 7.0 10.5 4.5 1.0 1.0 2.0 4.5 2.6,9816 83 16.0 7.0 9.5 4.0 1.0 1.0 2.0 4.0 2.5,13280 83 16.0 7.0 10.0 4.0 1.0 1.0 2.0 4.0 2.5,12056 83 85.0 5.5 7.5 2.5 1.0 1.0 2.5 2.5 1.8,15299 83 55.0 5.5 6.5 2.0 1.0 1.0 2.5 2.0 1.5,18341 83 12.0 7.0 2.8 3.0 1.0 1.0 2.0 3.0 2.0,20604 83 9.0 7.0 2.6 3.0 1.0 1.0 2.0 3.0 2.0,21216 83 16.0 1.5 2.2 2.0 1.0 1.0 2.5 2.0 1.5"
 
 # 2. GlobalScaling.CustomHealingSpells
-# Description: Allows applying an exception multiplier to a specific direct 
+# Description: Allows applying an exception multiplier to a specific direct
 # healing spell cast by an NPC (based on Spell ID).
 # Format: "SpellID Multiplier,SpellID2 Multiplier2"
-# Example: Double the effectiveness of a specific healing spell (ID 1064) :
-# GlobalScaling.CustomHealingSpells = "1064 2.0"
+# Example: GlobalScaling.CustomHealingSpells = "1064 2.0"
 GlobalScaling.CustomHealingSpells = ""
 
 # 3. GlobalScaling.CustomDamageSpells
-# Description: Allows adjusting the damage of a specific magic or special attack 
+# Description: Allows adjusting the damage of a specific magic or special attack
 # of an NPC by its spell ID, independently of global spell scaling.
 # Format: "SpellID Multiplier,SpellID2 Multiplier2"
-# Example: Increase a boss Fireball damage (ID 133) by 30% :
-# GlobalScaling.CustomDamageSpells = "133 1.3"
+# Example: GlobalScaling.CustomDamageSpells = "133 1.3"
 GlobalScaling.CustomDamageSpells = ""
 
 # 4. GlobalScaling.CustomShieldSpells
-# Description: Allows adjusting the power of absorption shields (e.g., Power Word: Shield) 
+# Description: Allows adjusting the power of absorption shields (e.g., Power Word: Shield)
 # or defensive buffs/stats conferred by specific NPC spells.
 # Format: "SpellID Multiplier,SpellID2 Multiplier2"
-# Example: Strengthen a boss shield (ID 17) with a 1.5 multiplier :
-# GlobalScaling.CustomShieldSpells = "17 1.5"
+# Example: GlobalScaling.CustomShieldSpells = "17 1.5"
 GlobalScaling.CustomShieldSpells = ""
 
 # 5. GlobalScaling.CustomMeleeSpells
-# Description: Allows adjusting the damage of specific physical/melee special attacks 
-# (e.g., Shield Slam, Cleave, Mortal Strike) by their spell ID. Useful for physical 
+# Description: Allows adjusting the damage of specific physical/melee special attacks
+# (e.g., Shield Slam, Cleave, Mortal Strike) by their spell ID. Useful for physical
 # abilities that don't scale properly with standard Attack Power.
 # Format: "SpellID Multiplier,SpellID2 Multiplier2"
-# Example: Increase an enemy Shield Slam damage (ID 8242) by 300% (x3.0) :
-# GlobalScaling.CustomMeleeSpells = "8242 3.0"
+# Example: GlobalScaling.CustomMeleeSpells = "8242 3.0"
 GlobalScaling.CustomMeleeSpells = "8242 100.0"
 
 # ==============================================================================
@@ -335,25 +339,23 @@ GlobalScaling.SizeOverride.AffectFriendlyNPCs = 0
 # 1. Overworld Size Overrides (Enable / Disable switch)
 GlobalScaling.SizeOverride.Overworld.Enable = 1
 # Description: Multiplies the visual size of overworld creatures per continent map ID across 5 distinct ranks.
-# Format: "MapID TrashScale EliteScale EliteRareScale RareScale SkullBossScale,MapID2 ..."
-# Map IDs: 0 = Eastern Kingdoms, 1 = Kalimdor, 530 = Outland / Bloodelves Zones / Draeneis Zones , 571 = Northrend
-GlobalScaling.SizeOverride.Overworld = "0 1 1.5 1.5 1.5 1.5, 1 1 1.5 1.5 1.5 1.5, 530 1 1.5 1.5 1.5 1.5, 571 1 1.5 1.5 1.5 1.5"
+# Format: "MapID TrashScale EliteScale RareEliteScale RareScale SkullBossScale, MapID2 ..."
+# Map IDs: 0 = Eastern Kingdoms, 1 = Kalimdor, 530 = Outland / Blood Elf & Draenei Zones, 571 = Northrend
+GlobalScaling.SizeOverride.Overworld = "0 1.0 1.5 1.5 1.5 1.5, 1 1.0 1.5 1.5 1.5 1.5, 530 1.0 1.5 1.5 1.5 1.5, 571 1.0 1.5 1.5 1.5 1.5"
 
 # 2. Instances & Dungeons/Raids Size Overrides (Enable / Disable switch)
 GlobalScaling.SizeOverride.Maps.Enable = 1
 # Description: Multiplies the visual size of creatures per instance (MapID), distinguishing between Trash and Bosses.
-# Format: "MapID TrashScale BossScale,MapID2 TrashScale2 BossScale2"
-# Example: In Ragefire Chasm (389), trash scale is normal (1.0) but bosses are doubled (2.0) :
-# GlobalScaling.SizeOverride.Maps = "389 1.0 2.0"
-GlobalScaling.SizeOverride.Maps = "389 1.5 1.5, 36 1.5 1.5, 349 1.5 1.5, 36 1.5 1.5, 33 1.5 1.5, 43 1.5 1.5, 33 1.5 1.5, 34 1.5 1.5, 47 1.5 2, 48 1.5 1.5, 90 1.5 2"
+# Format: "MapID TrashScale BossScale, MapID2 TrashScale2 BossScale2"
+# Example: GlobalScaling.SizeOverride.Maps = "389 1.0 2.0"
+GlobalScaling.SizeOverride.Maps = "389 1.5 1.5, 36 1.5 1.5, 43 1.5 1.5, 33 1.5 1.5, 34 1.5 1.5, 47 1.5 2.0, 48 1.5 1.5, 90 1.5 2.0, 349 1.5 1.5"
 
 # 3. GlobalScaling.SizeOverride.Creatures
 # Description: Multiplies the visual size of a specific creature or boss (EntryID).
 # Takes priority over map, overworld, and friendly NPC exclusion settings.
-# Format: "EntryID Multiplier,EntryID2 Multiplier2"
-# Example: Double the size of Taragaman the Hungerer (ID 11520) :
-# GlobalScaling.SizeOverride.Creatures = "11520 2.0"
-GlobalScaling.SizeOverride.Creatures = "1666 2.0, 2754 2.0, 2753 2.0, 4422 1.1, 4425 2"
+# Format: "EntryID Multiplier, EntryID2 Multiplier2"
+# Example: GlobalScaling.SizeOverride.Creatures = "11520 2.0"
+GlobalScaling.SizeOverride.Creatures = "1666 2.0, 2754 2.0, 2753 2.0, 4422 1.1, 4425 2.0"
 		
 # ==============================================================================
 # VANILLA DUNGEONS CONFIGURATION (COMPLETE LIST)
