@@ -1,4 +1,4 @@
-Custom Creature Rank Overrides & Dynamic Overworld Promotion
+Addition : Custom Creature Rank Overrides & Dynamic Overworld Promotion 
 
 Many Vanilla optional bosses and mini-bosses were originally flagged by Blizzard as standard Elites (rank = 1) rather than Dungeon Bosses in creature_template. Beyond fixing individual bosses, the module now provides full rank override control and a live Dynamic Overworld Promotion system to turn any open world zone, enemy cities, camps, caves or whatever places with high density ... into a makeshift dungeon or raid without modifying your SQL database.
 Per-Creature Rank Overrides (ForceCreatureRanks & ForceBossCreatures)
