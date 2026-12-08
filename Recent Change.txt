@@ -1,3 +1,3 @@
-- **Addition :**
-  - **Custom Creature Rank Overrides & Dynamic Overworld Promotion** — Allows overriding default creature ranks (Normal, Elite, Rare, Boss) and dynamically promotes overworld creatures based on custom scaling or spawn conditions.
-  - **Elemental Melee & Elemental Weapon-Spell Armor-Bypass Compensation** — Rebalances damage output for elemental melee attacks and weapon-based spells to compensate for their ability to bypass physical armor mitigation.
+- * **Addition :**
+  - * **Custom Creature Rank Overrides & Dynamic Overworld Promotion** — Allows overriding default creature ranks (Normal, Elite, Rare, Boss) and dynamically promotes overworld creatures based on custom scaling or spawn conditions.
+  - * **Elemental Melee & Elemental Weapon-Spell Armor-Bypass Compensation** — Rebalances damage output for elemental melee attacks and weapon-based spells to compensate for their ability to bypass physical armor mitigation.
