@@ -1,14 +1,12 @@
-![mod-global-scaling](https://github.com/user-attachments/assets/f754f1db-b393-4a0c-b677-b7d8f86ca398)
+# mod-global-scaling (AzerothCore 3.3.5a)
 
+![mod-global-scaling](https://github.com/user-attachments/assets/f754f1db-b393-4a0c-b677-b7d8f86ca398)
 
 **`mod-global-scaling`** is a C++ module for **AzerothCore 3.3.5a (Wrath of the Lich King)** that dynamically scales all world zones, dungeons, raids, and world bosses across **Vanilla**, **The Burning Crusade**, and **Wrath of the Lich King** up to **Level 80 endgame difficulty**.
 
+Instead of using flat, one-size-fits-all multipliers, this module uses **per-expansion exponential curves**, **late-expansion catch-up modifiers**, and **individual per-instance / per-difficulty configurations** so that every piece of content in the game remains relevant, challenging, and mechanically intact at Level 80.
 
-
-Instead of using flat, one-size-fits-all multipliers, this module uses **per-expansion exponential curves**, **late-expansion catch-up modifiers**, and **individual per-instance / per-difficulty configurations** so that every piece of content in the game remains relevant, challenging, and mechanically intact at Level 80. 
-
-**For the customization of combat beyond level and statistics, see** https://github.com/mama128/mod-epic-bosses
-
+> **Want to customize boss encounters beyond levels and stats?** Check out **[mod-epic-bosses](https://github.com/mama128/mod-epic-bosses)**.
 ---
 
 ## 🛡️ 100% Non-Intrusive & Safe Architecture
