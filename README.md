@@ -151,6 +151,13 @@ The module provides the `.gscaling` command suite:
 <img width="4096" height="2160" alt="Sans titreaaA" src="https://github.com/user-attachments/assets/0246788e-6d81-46af-b097-567ee0b3c8cf" />
 <img width="4096" height="2160" alt="Sans titreaa" src="https://github.com/user-attachments/assets/b9133bc2-6ca6-4de9-805d-1ab0c2431746" />
 <img width="4096" height="2160" alt="Sans titrea" src="https://github.com/user-attachments/assets/d38b7734-d36f-41d5-8f79-d984c6c3fdab" />
+<img width="4096" height="2013" alt="titreaaAAAAAAAAAAAAAAAAAA" src="https://github.com/user-attachments/assets/da6c2c48-c09a-4b78-a587-ac9f931f376c" />
+<img width="4096" height="2008" alt="titreaaAAAAAAAAAAAAAAAA" src="https://github.com/user-attachments/assets/f4d62575-e1f8-4046-8399-dcf9665b21d9" />
+<img width="4096" height="2016" alt="titreaaAAAAAAAAAAAAAAA" src="https://github.com/user-attachments/assets/f927728d-ee78-4b98-9971-dd2c29b03900" />
+<img width="4096" height="2013" alt="titreaaAAAAAAAAAAAAAA" src="https://github.com/user-attachments/assets/8eab8b2f-6323-4ee9-8f62-9e928ef8e60d" />
+<img width="4096" height="2005" alt="titreaaAAAAAAAAAAAAA" src="https://github.com/user-attachments/assets/32af5169-7204-4104-aa49-9fdfd8ecc519" />
+<img width="4096" height="2016" alt="titreaaAAAAAAAAAAAA" src="https://github.com/user-attachments/assets/71a9fcae-0792-43f4-9dad-b4a0713dae97" />
+<img width="4096" height="2009" alt="titreaaAAAAAAAAAAa" src="https://github.com/user-attachments/assets/a64d9a60-13ce-4ab5-96cb-85a88195f3e3" />
 
 
 ---
