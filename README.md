@@ -139,11 +139,17 @@ The module provides the `.gscaling` command suite:
 
 ## 🖼️ Showcase
 
+<details>
+<summary><b>Click to view in-game screenshots </b></summary>
+
+<br>
+
 <img width="3686" height="1944" alt="Sans titreaaAAAAAAAAAA" src="https://github.com/user-attachments/assets/954379ee-40b4-47da-a316-eacda42aca72" />
 <img width="3686" height="1944" alt="Sans titreaaAAAAAAAAA" src="https://github.com/user-attachments/assets/70fedfdf-2dda-45ce-9de3-f3a4ba56066e" />
 <img width="4096" height="2160" alt="Sans titreaaAAAAAAAA" src="https://github.com/user-attachments/assets/43590c36-2297-4594-84b2-02e3898f2874" />
 <img width="4096" height="2160" alt="Sans titreaaAAAAAAA" src="https://github.com/user-attachments/assets/6c251d50-741c-4b09-a8e1-6e87ec244e3e" />
 <img width="4096" height="2160" alt="Sans titreaaAAAAAA" src="https://github.com/user-attachments/assets/5789ed63-c535-4e37-bcaf-d8caf4c5a29e" />
+<img width="4096" height="2018" alt="titreaaAAAAAAAAAAAAAAAAAAaaaaa" src="https://github.com/user-attachments/assets/c99a150e-4064-4513-84fe-475db37bd893" />
 <img width="4096" height="2160" alt="Sans titreaaAAAAA" src="https://github.com/user-attachments/assets/281b62f0-15a9-4c08-b901-d47d18b90496" />
 <img width="4096" height="2160" alt="Sans titreaaAAAA" src="https://github.com/user-attachments/assets/77acdc83-a4cf-45cb-aa04-09cec617855c" />
 <img width="4096" height="2160" alt="Sans titreaaAAA" src="https://github.com/user-attachments/assets/a9d464a3-4e29-4f30-971d-01858a76077c" />
@@ -158,6 +164,7 @@ The module provides the `.gscaling` command suite:
 <img width="4096" height="2005" alt="titreaaAAAAAAAAAAAAA" src="https://github.com/user-attachments/assets/32af5169-7204-4104-aa49-9fdfd8ecc519" />
 <img width="4096" height="2016" alt="titreaaAAAAAAAAAAAA" src="https://github.com/user-attachments/assets/71a9fcae-0792-43f4-9dad-b4a0713dae97" />
 <img width="4096" height="2009" alt="titreaaAAAAAAAAAAa" src="https://github.com/user-attachments/assets/a64d9a60-13ce-4ab5-96cb-85a88195f3e3" />
+</details>
 
 
 ---
