@@ -179,7 +179,8 @@ namespace GlobalScaleConfig
     // Dynamic Overworld Rank Promotion & Visual Portrait settings
     bool VisualRankUpdateEnable = true;
     bool DynamicRankEnable = false;
-    bool DynamicRankAffectInstances = false;
+    bool DynamicRankAffectDungeons = false;
+    bool DynamicRankAffectRaids = false;
     bool DynamicRankAffectCityNPCs = false;
     bool DynamicRankPromoteNormalToElite = false;
     bool DynamicRankPromoteEliteToBoss = false;
@@ -623,7 +624,8 @@ namespace GlobalScaleConfig
 
             VisualRankUpdateEnable = sConfigMgr->GetOption<bool>("GlobalScaling.VisualRankUpdate.Enable", true);
             DynamicRankEnable = sConfigMgr->GetOption<bool>("GlobalScaling.Overworld.DynamicRank.Enable", false);
-            DynamicRankAffectInstances = sConfigMgr->GetOption<bool>("GlobalScaling.Overworld.DynamicRank.AffectInstances", false);
+            DynamicRankAffectDungeons = sConfigMgr->GetOption<bool>("GlobalScaling.Overworld.DynamicRank.AffectDungeons", false);
+            DynamicRankAffectRaids = sConfigMgr->GetOption<bool>("GlobalScaling.Overworld.DynamicRank.AffectRaids", false);
             DynamicRankAffectCityNPCs = sConfigMgr->GetOption<bool>("GlobalScaling.Overworld.DynamicRank.AffectCityNPCs", false);
             DynamicRankPromoteNormalToElite = sConfigMgr->GetOption<bool>("GlobalScaling.Overworld.DynamicRank.PromoteNormalToElite", false);
             DynamicRankPromoteEliteToBoss = sConfigMgr->GetOption<bool>("GlobalScaling.Overworld.DynamicRank.PromoteEliteToBoss", false);
@@ -941,7 +943,10 @@ namespace GlobalScaleConfig
             !creature->IsCritter() &&
             !IsPlayerOwnedOrControlled(creature))
         {
-            bool allowedInCurrentMap = (!ctx.IsDungeon && !ctx.IsRaid) || DynamicRankAffectInstances;
+            bool allowedInCurrentMap = (!ctx.IsDungeon && !ctx.IsRaid) ||
+                (ctx.IsDungeon && DynamicRankAffectDungeons) ||
+                (ctx.IsRaid && DynamicRankAffectRaids);
+
             if (allowedInCurrentMap)
             {
                 bool promoteTrash = DynamicRankEnable && DynamicRankPromoteNormalToElite;
@@ -1995,7 +2000,7 @@ bool global_scaling_commandscript::HandleScalingInfoCommand(ChatHandler* handler
 {
     GlobalScaleConfig::EnsureConfigLoaded();
 
-    bool enable, dungeons, raids, dynEnable, dynTrash, dynElite, dynCity, dynInst, visualUpdate;
+    bool enable, dungeons, raids, dynEnable, dynTrash, dynElite, dynCity, dynDungeons, dynRaids, visualUpdate;
     uint32 owLvl, dunLvl, raidLvl, minLvl, delay;
     float elemMelee, elemWeaponSpell;
     size_t zoneCount, forceRankCount;
@@ -2017,7 +2022,8 @@ bool global_scaling_commandscript::HandleScalingInfoCommand(ChatHandler* handler
         dynTrash = GlobalScaleConfig::DynamicRankPromoteNormalToElite;
         dynElite = GlobalScaleConfig::DynamicRankPromoteEliteToBoss;
         dynCity = GlobalScaleConfig::DynamicRankAffectCityNPCs;
-        dynInst = GlobalScaleConfig::DynamicRankAffectInstances;
+        dynDungeons = GlobalScaleConfig::DynamicRankAffectDungeons;
+        dynRaids = GlobalScaleConfig::DynamicRankAffectRaids;
         zoneCount = GlobalScaleConfig::DynamicRankZones.size();
         forceRankCount = GlobalScaleConfig::ForceCreatureRanks.size();
     }
@@ -2031,13 +2037,14 @@ bool global_scaling_commandscript::HandleScalingInfoCommand(ChatHandler* handler
     handler->PSendSysMessage("Base Levels -> OW: {} | Dungeon: {} | Raid: {}", owLvl, dunLvl, raidLvl);
     handler->PSendSysMessage("Min Native Level Floor: {} | Instance Scaling Delay: {} ms | Forced Ranks: {}", minLvl, delay, forceRankCount);
     handler->PSendSysMessage("Elemental Armor-Bypass Mults -> Melee: {:.2f} | WeaponSpell: {:.2f}", elemMelee, elemWeaponSpell);
-    handler->PSendSysMessage("Overworld Dynamic Rank -> Global: {} (Trash->Elite: {} | Elite->Boss: {}) | City NPCs: {} | Active Areas: {} | Affect Instances: {}",
+    handler->PSendSysMessage("Overworld Dynamic Rank -> Global: {} (Trash->Elite: {} | Elite->Boss: {}) | City NPCs: {} | Active Areas: {} | Dungeons: {} | Raids: {}",
         dynEnable ? "ON" : "OFF",
         dynTrash ? "ON" : "OFF",
         dynElite ? "ON" : "OFF",
         dynCity ? "YES" : "NO",
         zoneCount,
-        dynInst ? "YES" : "NO");
+        dynDungeons ? "YES" : "NO",
+        dynRaids ? "YES" : "NO");
     return true;
 }
 
@@ -2338,19 +2345,28 @@ bool global_scaling_commandscript::HandlePromoteAreaCommand(ChatHandler* handler
     GlobalScaleConfig::EnsureConfigLoaded();
 
     uint32 mapId = map->GetId();
-    bool isInstance = map->IsDungeon() || map->IsRaid();
+    bool isRaid = map->IsRaid() && (mapId != 229);
+    bool isDungeon = !isRaid && (map->IsDungeon() || mapId == 229);
 
     float radius = 150.0f;
-    bool affectInstances = false;
+    bool affectDungeons = false;
+    bool affectRaids = false;
     {
         std::shared_lock<std::shared_mutex> configLock(GlobalScaleConfig::ConfigRWLock);
         radius = radiusArg ? std::clamp(*radiusArg, 10.0f, 1000.0f) : GlobalScaleConfig::DynamicRankDefaultRadius;
-        affectInstances = GlobalScaleConfig::DynamicRankAffectInstances;
+        affectDungeons = GlobalScaleConfig::DynamicRankAffectDungeons;
+        affectRaids = GlobalScaleConfig::DynamicRankAffectRaids;
     }
 
-    if (isInstance && !affectInstances)
+    if (isDungeon && !affectDungeons)
     {
-        handler->PSendSysMessage("Dynamic Rank Promotion is disabled inside dungeons and raids (set GlobalScaling.Overworld.DynamicRank.AffectInstances = 1 to allow).");
+        handler->PSendSysMessage("Dynamic Rank Promotion is disabled inside dungeons (set GlobalScaling.Overworld.DynamicRank.AffectDungeons = 1 to allow).");
+        return false;
+    }
+
+    if (isRaid && !affectRaids)
+    {
+        handler->PSendSysMessage("Dynamic Rank Promotion is disabled inside raids (set GlobalScaling.Overworld.DynamicRank.AffectRaids = 1 to allow).");
         return false;
     }
 
@@ -2442,7 +2458,7 @@ bool global_scaling_commandscript::HandlePromoteStatusCommand(ChatHandler* handl
 {
     GlobalScaleConfig::EnsureConfigLoaded();
 
-    bool dynEnable, dynTrash, dynElite, dynCity, dynInst;
+    bool dynEnable, dynTrash, dynElite, dynCity, dynDungeons, dynRaids;
     std::vector<GlobalScaleConfig::DynamicRankZone> zonesCopy;
     {
         std::shared_lock<std::shared_mutex> configLock(GlobalScaleConfig::ConfigRWLock);
@@ -2450,17 +2466,19 @@ bool global_scaling_commandscript::HandlePromoteStatusCommand(ChatHandler* handl
         dynTrash = GlobalScaleConfig::DynamicRankPromoteNormalToElite;
         dynElite = GlobalScaleConfig::DynamicRankPromoteEliteToBoss;
         dynCity = GlobalScaleConfig::DynamicRankAffectCityNPCs;
-        dynInst = GlobalScaleConfig::DynamicRankAffectInstances;
+        dynDungeons = GlobalScaleConfig::DynamicRankAffectDungeons;
+        dynRaids = GlobalScaleConfig::DynamicRankAffectRaids;
         zonesCopy = GlobalScaleConfig::DynamicRankZones;
     }
 
     handler->PSendSysMessage("--- Overworld Dynamic Rank Promotion Status ---");
-    handler->PSendSysMessage("Global Overworld -> {} | Trash->Elite: {} | Elite->Boss: {} | City NPCs: {} | Affect Instances: {}",
+    handler->PSendSysMessage("Global Overworld -> {} | Trash->Elite: {} | Elite->Boss: {} | City NPCs: {} | Dungeons: {} | Raids: {}",
         dynEnable ? "ENABLED" : "DISABLED",
         dynTrash ? "ON" : "OFF",
         dynElite ? "ON" : "OFF",
         dynCity ? "YES" : "NO",
-        dynInst ? "YES" : "NO");
+        dynDungeons ? "YES" : "NO",
+        dynRaids ? "YES" : "NO");
 
     if (zonesCopy.empty())
     {
