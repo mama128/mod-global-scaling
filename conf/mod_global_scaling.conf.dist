@@ -155,14 +155,56 @@ GlobalScaling.ExcludedCreatures = ""
 #        Default:     1
 #
 
-GlobalScaling.FollowPlayer.Enable = 0
+GlobalScaling.FollowPlayer.Enable = 1
 GlobalScaling.FollowPlayer.Names = ""
 GlobalScaling.FollowPlayer.AffectOverworld = 1
-GlobalScaling.FollowPlayer.AffectDungeons = 1
+GlobalScaling.FollowPlayer.AffectDungeons = 0
 GlobalScaling.FollowPlayer.AffectRaids = 0
 GlobalScaling.FollowPlayer.OnlyAroundPlayer = 0
 GlobalScaling.FollowPlayer.Radius = 200.0
 GlobalScaling.FollowPlayer.OfflineFallback = 1
+
+# ==============================================================================
+# FOLLOW INSTANCE LEADER LEVEL (DUNGEONS & RAIDS - PER-INSTANCE SCALING)
+# ==============================================================================
+#
+#    GlobalScaling.FollowInstanceLeader.Enable
+#        Description: Dynamically matches Dungeon and Raid scaling base levels
+#                     to the current group/raid leader's level inside each
+#                     isolated instance (or the solo player's level if ungrouped).
+#                     Because each instance runs on its own InstanceId, multiple
+#                     groups of different levels can run dungeons/raids without
+#                     listing character names or causing scan conflicts.
+#                     Cached per InstanceId so wipes/corpse runs keep the level.
+#                     Upward-only: creatures natively above the leader's level
+#                     are never downgraded.
+#                     Can also be toggled live with `.gscaling follow leader [on|off]`.
+#        Default:     0 - (Disabled)
+#                     1 - (Enabled)
+#
+#    GlobalScaling.FollowInstanceLeader.AffectDungeons
+#        Description: Apply the group leader's level inside 5-man Dungeons
+#                     (including UBRS, Map 229).
+#        Default:     1 - (Enabled)
+#
+#    GlobalScaling.FollowInstanceLeader.AffectRaids
+#        Description: Apply the raid leader's level inside Raid instances.
+#        Default:     1 - (Enabled)
+#
+#    GlobalScaling.FollowInstanceLeader.PriorityOverNamed
+#        Description: Controls priority when both FollowInstanceLeader and
+#                     FollowPlayer (named character) are enabled for instances.
+#                     1 = Instance group/raid leader overrides FollowPlayer.Names
+#                         inside dungeons and raids (recommended).
+#                     0 = Online named player takes priority; falls back to the
+#                         instance leader if the named player is offline.
+#        Default:     1
+#
+
+GlobalScaling.FollowInstanceLeader.Enable = 0
+GlobalScaling.FollowInstanceLeader.AffectDungeons = 1
+GlobalScaling.FollowInstanceLeader.AffectRaids = 1
+GlobalScaling.FollowInstanceLeader.PriorityOverNamed = 1
 
 # ==============================================================================
 # CREATURE RANK OVERRIDES & DYNAMIC OVERWORLD PROMOTION
@@ -249,7 +291,7 @@ GlobalScaling.ForceCreatureRanks = ""
 GlobalScaling.Overworld.DynamicRank.Enable = 0
 GlobalScaling.Overworld.DynamicRank.AffectDungeons = 0	
 GlobalScaling.Overworld.DynamicRank.AffectRaids = 0
-GlobalScaling.Overworld.DynamicRank.AffectCityNPCs = 1
+GlobalScaling.Overworld.DynamicRank.AffectCityNPCs = 0
 GlobalScaling.Overworld.DynamicRank.PromoteNormalToElite = 0
 GlobalScaling.Overworld.DynamicRank.PromoteEliteToBoss = 0
 GlobalScaling.Overworld.DynamicRank.DefaultRadius = 150.0
