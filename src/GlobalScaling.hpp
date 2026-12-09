@@ -97,7 +97,7 @@ public:
     static bool HandleScalingStatusCommand(ChatHandler* handler);
     static bool HandleScalingUpdateCommand(ChatHandler* handler);
     static bool HandleScalingSetRankCommand(ChatHandler* handler, Optional<std::string> rankArg);
-    static bool HandleFollowCommand(ChatHandler* handler, Optional<std::string> targetArg);
+    static bool HandleFollowCommand(ChatHandler* handler, Optional<std::string> targetArg, Optional<std::string> stateArg);
     static bool HandlePromoteTrashCommand(ChatHandler* handler, Optional<std::string> stateArg);
     static bool HandlePromoteEliteCommand(ChatHandler* handler, Optional<std::string> stateArg);
     static bool HandlePromoteCityCommand(ChatHandler* handler, Optional<std::string> stateArg);
