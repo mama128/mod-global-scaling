@@ -86,7 +86,7 @@ Every single dungeon and raid map ID in Vanilla, TBC, and WotLK is pre-configure
 - **`BossNonSkull`** (`rank == 2`, or dungeon boss / `ForceBossCreatures`) — Dungeon bosses, rare-elite bosses & Some elite adds
 - **`BossSkull`** (`rank == 3`) — Raid bosses & Some Skull elite adds
 - **`Trigger`** (`rank == 5` / `IsTrigger`) — Environmental hazards, traps & invisible casters ( Only Gm can see them )
-- 
+  
 ### 5. Custom Overrides (Creatures, Spells, and Visual Model Size)
 Fine-tune specific encounters without recompiling:
 * **`GlobalScaling.CustomCreatures`:** Override Base Level, HP, Mana, Melee, Spell, Armor, Resistance, Gold, Heal, and DoT multipliers for specific NPC Entry IDs.
