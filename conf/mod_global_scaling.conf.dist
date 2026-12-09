@@ -3,6 +3,91 @@
 # ==============================================================================
 # MAIN CORE CONFIGURATION
 # ==============================================================================
+#
+#    GlobalScaling.Enable
+#        Description: Master switch for the Global Scaling module.
+#                     Can be toggled live in-game with `.gscaling toggle`.
+#                     Disabling cleanly reverts scaled creatures back to their
+#                     cached native level, stats, size, and portrait frames.
+#        Default:     1 - (Enabled)
+#                     0 - (Disabled)
+#
+#    GlobalScaling.AffectDungeons
+#        Description: Enables or disables scaling inside 5-man Dungeons
+#                     (including Upper Blackrock Spire, Map 229).
+#        Default:     1 - (Enabled)
+#                     0 - (Disabled)
+#
+#    GlobalScaling.AffectRaids
+#        Description: Enables or disables scaling inside Raid instances.
+#        Default:     1 - (Enabled)
+#                     0 - (Disabled)
+#
+#    GlobalScaling.BaseLevel
+#        Description: Fixed target base level for Overworld creatures before
+#                     rank LevelBonus is applied (e.g., 80 -> 80-83).
+#                     Set to 0 to keep enemies at their native level while still
+#                     applying stat multipliers and rank overrides.
+#                     Note: Upward-only (creatures natively above this level are
+#                     never downgraded). Overridden in the Overworld when
+#                     FollowPlayer is active.
+#        Default:     80
+#
+#    GlobalScaling.Dungeon.BaseLevel
+#        Description: Fixed target base level for Dungeon creatures before rank
+#                     LevelBonus is applied. Set to 0 to keep native levels.
+#                     Upward-only; overridden in dungeons when FollowPlayer is
+#                     active with FollowPlayer.AffectDungeons = 1.
+#        Default:     80
+#
+#    GlobalScaling.Raid.BaseLevel
+#        Description: Fixed target base level for Raid creatures before rank
+#                     LevelBonus is applied. Set to 0 to keep native levels.
+#                     Upward-only; overridden in raids when FollowPlayer is
+#                     active with FollowPlayer.AffectRaids = 1.
+#        Default:     80
+#
+#    GlobalScaling.MinNativeLevel
+#        Description: Soft floor applied to low-level creatures' native level in
+#                     the exponential scaling formula. Prevents very low-level
+#                     mobs (starting zones) from receiving excessive stat spikes
+#                     caused by extreme targetLevel / nativeLevel ratios.
+#        Default:     18
+#
+#    GlobalScaling.Instance.ScalingDelay
+#        Description: Delay (in milliseconds) after a creature enters a Dungeon
+#                     or Raid before running the secondary scaling pass and
+#                     starting periodic checks. Gives core/boss scripts time to
+#                     finish initializing before stats are finalized.
+#        Default:     1000
+#
+#    GlobalScaling.PeriodicCheckInterval
+#        Description: Interval (in milliseconds) between periodic background
+#                     checks per active creature. Detects phase/entry morphs,
+#                     core stat resets, live config reloads, combat damage
+#                     re-applications, and FollowPlayer.OnlyAroundPlayer exits.
+#                     Lower = faster reaction; higher = lower CPU usage.
+#        Default:     1000
+#
+#    GlobalScaling.UpdateDistance
+#        Description: Overworld refresh radius (in yards) used by live GM
+#                     commands such as `.gscaling toggle`, `.gscaling update`,
+#                     and `.gscaling promote`. Inside Dungeons and Raids,
+#                     commands automatically scan the entire instance (5000 yd).
+#        Default:     150.0
+#
+#    GlobalScaling.ExcludedMaps
+#        Description: Comma- or space-separated list of Map IDs completely
+#                     ignored by Global Scaling (e.g., "30, 489, 529").
+#        Default:     ""
+#
+#    GlobalScaling.ExcludedCreatures
+#        Description: Comma- or space-separated list of Creature Entry IDs
+#                     (master or difficulty entry) completely ignored by Global
+#                     Scaling (e.g., "12345, 67890").
+#        Default:     ""
+#
+
 GlobalScaling.Enable = 1
 GlobalScaling.AffectDungeons = 1
 GlobalScaling.AffectRaids = 1
@@ -16,6 +101,68 @@ GlobalScaling.UpdateDistance = 150.0
 
 GlobalScaling.ExcludedMaps = ""
 GlobalScaling.ExcludedCreatures = ""
+
+# ==============================================================================
+# FOLLOW NAMED PLAYER LEVEL (SOLO / SINGLE-REFERENCE SCALING MODE)
+# ==============================================================================
+#
+#    GlobalScaling.FollowPlayer.Enable
+#        Description: Dynamically matches the scaling base level to a single named player's
+#                     current level instead of using fixed BaseLevel values.
+#                     Designed for solo servers so roaming Playerbots or other players never
+#                     trigger conflicting zone rescans.
+#                     Can also be controlled live in-game with `.gscaling follow <me|Name|off|status>`.
+#        Default:     0 - (Disabled - uses fixed BaseLevel / Dungeon.BaseLevel / Raid.BaseLevel)
+#                     1 - (Enabled)
+#
+#    GlobalScaling.FollowPlayer.Names
+#        Description: Comma-separated list of character names eligible to drive the scaling level
+#                     (case-insensitive, e.g. "Arthas, Thrall"). The first listed character who
+#                     logs in becomes the active reference until they log out.
+#                     Strictly ignores Playerbots and unlisted players.
+#        Default:     ""
+#
+#    GlobalScaling.FollowPlayer.AffectOverworld
+#        Description: Apply the tracked player's level to Overworld creatures.
+#        Default:     1 - (Enabled)
+#
+#    GlobalScaling.FollowPlayer.AffectDungeons
+#        Description: Apply the tracked player's level to 5-man Dungeons.
+#        Default:     1 - (Enabled)
+#
+#    GlobalScaling.FollowPlayer.AffectRaids
+#        Description: Apply the tracked player's level to Raids (keep 0 to leave Raids at Raid.BaseLevel).
+#        Default:     0 - (Disabled)
+#
+#    GlobalScaling.FollowPlayer.OnlyAroundPlayer
+#        Description: Overworld only. When enabled, creatures are only scaled if the tracked player
+#                     is on the same map and within GlobalScaling.FollowPlayer.Radius yards.
+#                     Prevents roaming low-level Playerbots in distant zones from getting killed
+#                     by high-level scaled mobs. Out-of-combat mobs cleanly revert once you leave.
+#        Default:     0 - (Global across all loaded grids)
+#                     1 - (Only around the tracked player)
+#
+#    GlobalScaling.FollowPlayer.Radius
+#        Description: Scaling radius (in yards, clamped 20-1000) used when OnlyAroundPlayer = 1.
+#                     An automatic +50 yd buffer is applied before reverting already-scaled mobs
+#                     so kiting near the border never flickers.
+#        Default:     200.0
+#
+#    GlobalScaling.FollowPlayer.OfflineFallback
+#        Description: Controls what happens when no listed player is currently online.
+#                     1 = Fall back to fixed BaseLevel / Dungeon.BaseLevel / Raid.BaseLevel
+#                     0 = Pause scaling (creatures revert to native stats until the player logs in)
+#        Default:     1
+#
+
+GlobalScaling.FollowPlayer.Enable = 0
+GlobalScaling.FollowPlayer.Names = ""
+GlobalScaling.FollowPlayer.AffectOverworld = 1
+GlobalScaling.FollowPlayer.AffectDungeons = 1
+GlobalScaling.FollowPlayer.AffectRaids = 0
+GlobalScaling.FollowPlayer.OnlyAroundPlayer = 0
+GlobalScaling.FollowPlayer.Radius = 200.0
+GlobalScaling.FollowPlayer.OfflineFallback = 1
 
 # ==============================================================================
 # CREATURE RANK OVERRIDES & DYNAMIC OVERWORLD PROMOTION
@@ -102,8 +249,8 @@ GlobalScaling.ForceCreatureRanks = ""
 GlobalScaling.Overworld.DynamicRank.Enable = 0
 GlobalScaling.Overworld.DynamicRank.AffectDungeons = 0	
 GlobalScaling.Overworld.DynamicRank.AffectRaids = 0
-GlobalScaling.Overworld.DynamicRank.AffectCityNPCs = 0
-GlobalScaling.Overworld.DynamicRank.PromoteNormalToElite = 1
+GlobalScaling.Overworld.DynamicRank.AffectCityNPCs = 1
+GlobalScaling.Overworld.DynamicRank.PromoteNormalToElite = 0
 GlobalScaling.Overworld.DynamicRank.PromoteEliteToBoss = 0
 GlobalScaling.Overworld.DynamicRank.DefaultRadius = 150.0
 GlobalScaling.VisualRankUpdate.Enable = 1
