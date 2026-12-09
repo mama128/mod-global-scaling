@@ -6,7 +6,7 @@
 
 Instead of flat, one-size-fits-all multipliers, all default settings are tuned around **Level 80 endgame gear and encounters** through **per-expansion exponential curves**, **late-expansion catch-up modifiers**, **individual per-instance / per-difficulty configurations**, and **optional live Overworld/Dungeon/Raid rank promotion**.
 
-All scaling runs **upward-only** in memory (creatures scale upward or revert cleanly to their cached native stats, without downgrading below their native level) and is designed to stay **Playerbot-safe**. For players who want non-80 progression or custom brackets, the module also offers optional dynamic level-tracking modes, **`FollowPlayer`** (Overworld/solo) and **`FollowInstanceLeader`** (per-instance group/raid leader), which can be paired with custom `.conf` multipliers.
+**Level scaling** runs **upward-only** in memory (creatures scale up in level or revert cleanly to their cached native stats, without downgrading below their native level), while **stat multipliers** can be set above or below `1.0` to make encounters harder or easier. The module is also designed to stay **Playerbot-safe**. For players who want non-80 progression or custom brackets, it offers optional dynamic level-tracking modes, **`FollowPlayer`** (Overworld/solo) and **`FollowInstanceLeader`** (per-instance group/raid leader), which can be paired with custom `.conf` multipliers.
 
 > **Want to customize boss encounters beyond levels and stats?** Check out **[mod-epic-bosses](https://github.com/mama128/mod-epic-bosses)**.
 ---
