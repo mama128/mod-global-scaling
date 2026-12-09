@@ -3,53 +3,58 @@
  * Licensed under the AGPL v3 license.
  */
 
-#pragma once
+#ifndef MOD_GLOBAL_SCALING_HPP
+#define MOD_GLOBAL_SCALING_HPP
 
 #include "ScriptMgr.h"
-#include "Config.h"
-#include "Creature.h"
 #include "Player.h"
-#include "Unit.h"
+#include "Creature.h"
+#include "Config.h"
 #include "Chat.h"
 #include "ChatCommand.h"
 #include "Optional.h"
 #include <string>
+#include <map>
+#include <set>
 
-struct StatMults
+namespace GlobalScaleConfig
 {
-    float HP = 1.0f;
-    float Mana = 1.0f;
-    float Damage = 1.0f;
-    float Spell = 1.0f;
-    float Armor = 1.0f;
-    float Resistance = 1.0f;
-    float Gold = 1.0f;
-    float DoT = 1.0f;
-    float Heal = 1.0f;
-};
+    struct StatMults
+    {
+        float HP = 1.0f;
+        float Mana = 1.0f;
+        float Damage = 1.0f;
+        float Spell = 1.0f;
+        float Armor = 1.0f;
+        float Resistance = 1.0f;
+        float Gold = 1.0f;
+        float DoT = 1.0f;
+        float Heal = 1.0f;
+    };
 
-struct StatExponents
-{
-    float HP = 1.0f;
-    float Mana = 1.0f;
-    float Damage = 1.0f;
-    float Spell = 1.0f;
-    float Armor = 1.0f;
-    float Heal = 1.0f;
-    float DoT = 1.0f;
-};
+    struct CustomScaleData
+    {
+        uint32 BaseLevel = 0;
+        StatMults Stats;
+    };
 
-struct RankData
-{
-    int32 LevelBonus = 0;
-    StatMults Stats;
-};
+    struct RankData
+    {
+        int32 LevelBonus = 0;
+        StatMults Stats;
+    };
 
-struct CustomScaleData
-{
-    uint32 BaseLevel = 0;
-    StatMults Stats;
-};
+    struct StatExponents
+    {
+        float HP = 1.0f;
+        float Mana = 1.0f;
+        float Damage = 1.0f;
+        float Spell = 1.0f;
+        float Armor = 1.0f;
+        float Heal = 1.0f;
+        float DoT = 1.0f;
+    };
+}
 
 class Global_Scaling_WorldScript : public WorldScript
 {
@@ -75,6 +80,9 @@ public:
     Global_Scaling_PlayerScript();
 
     void OnPlayerMapChanged(Player* player) override;
+    void OnPlayerLogin(Player* player) override;
+    void OnPlayerLogout(Player* player) override;
+    void OnPlayerLevelChanged(Player* player, uint8 oldLevel) override;
 };
 
 class global_scaling_commandscript : public CommandScript
@@ -89,6 +97,7 @@ public:
     static bool HandleScalingStatusCommand(ChatHandler* handler);
     static bool HandleScalingUpdateCommand(ChatHandler* handler);
     static bool HandleScalingSetRankCommand(ChatHandler* handler, Optional<std::string> rankArg);
+    static bool HandleFollowCommand(ChatHandler* handler, Optional<std::string> targetArg);
     static bool HandlePromoteTrashCommand(ChatHandler* handler, Optional<std::string> stateArg);
     static bool HandlePromoteEliteCommand(ChatHandler* handler, Optional<std::string> stateArg);
     static bool HandlePromoteCityCommand(ChatHandler* handler, Optional<std::string> stateArg);
@@ -102,8 +111,10 @@ class Global_Scaling_UnitScript : public UnitScript
 public:
     Global_Scaling_UnitScript();
 
-    void OnUnitEnterCombat(Unit* unit, Unit* victim) override;
+    void OnUnitEnterCombat(Unit* unit, Unit* target) override;
     void ModifySpellDamageTaken(Unit* target, Unit* attacker, int32& damage, SpellInfo const* spellInfo) override;
     void ModifyPeriodicDamageAurasTick(Unit* target, Unit* attacker, uint32& damage, SpellInfo const* spellInfo) override;
     void ModifyHealReceived(Unit* target, Unit* healer, uint32& addhealth, SpellInfo const* spellInfo) override;
 };
+
+#endif // MOD_GLOBAL_SCALING_HPP
