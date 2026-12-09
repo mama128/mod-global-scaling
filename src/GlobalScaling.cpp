@@ -772,13 +772,22 @@ namespace GlobalScaleConfig
         // Acquired only after releasing ConfigRWLock (no nested locks)
         if (reload)
         {
+            bool isEnabled = true;
             {
-                std::unique_lock<std::shared_mutex> cacheLock(CacheMutex);
-                scaledCreatures.clear();
+                std::shared_lock<std::shared_mutex> configLock(ConfigRWLock);
+                isEnabled = Enable;
             }
+
+            if (isEnabled)
             {
-                std::lock_guard<std::mutex> visLock(VisualRankMutex);
-                playerSentVisualRanks.clear();
+                {
+                    std::unique_lock<std::shared_mutex> cacheLock(CacheMutex);
+                    scaledCreatures.clear();
+                }
+                {
+                    std::lock_guard<std::mutex> visLock(VisualRankMutex);
+                    playerSentVisualRanks.clear();
+                }
             }
         }
     }
@@ -2113,6 +2122,9 @@ bool global_scaling_commandscript::HandleScalingUpdateCommand(ChatHandler* handl
     Map* map = player->FindMap();
     if (!map) return false;
 
+    sConfigMgr->Reload();
+    GlobalScaleConfig::Load(true);
+
     float dist = 150.0f;
     {
         std::shared_lock<std::shared_mutex> configLock(GlobalScaleConfig::ConfigRWLock);
@@ -2122,7 +2134,7 @@ bool global_scaling_commandscript::HandleScalingUpdateCommand(ChatHandler* handl
     float distance = (map->IsNonRaidDungeon() || map->IsRaid()) ? 5000.0f : dist;
     uint32 updatedCount = GlobalScaleConfig::RefreshCreaturesInRange(player, distance, true);
 
-    handler->PSendSysMessage("Instantly updated {} creatures.", updatedCount);
+    handler->PSendSysMessage("Reloaded config and instantly updated {} creatures.", updatedCount);
     return true;
 }
 
