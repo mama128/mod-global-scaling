@@ -3713,12 +3713,15 @@ void Global_Scaling_UnitScript::ModifySpellDamageTaken(Unit* target, Unit* attac
     }
     else if (!isWeaponBasedSpell)
     {
-        float totalSpellMult = std::max(1.0f, intrinsicSpellScale) * rankMult;
+        // 0x00080000u = bit 19 (SPELL_ATTR0_SCALES_WITH_CREATURE_LEVEL / legacy SPELL_ATTR0_LEVEL_DAMAGE_CALCULATION)
+		bool isCoreLevelScaled = spellInfo && ((spellInfo->Attributes & 0x00080000u) != 0);
+        float dynamicScale = isCoreLevelScaled ? 1.0f : std::max(1.0f, intrinsicSpellScale);
+        float totalSpellMult = dynamicScale * rankMult;
         if (totalSpellMult != 1.0f)
         {
             // Prevents double-dipping on hybrid/knockback/debuff spells where AzerothCore already injected
             // scaled weapon damage or level 83 RealPointsPerLevel into `damage` before ModifySpellDamageTaken
-            if (nativeSpellDmg > 5 && damage > nativeSpellDmg * 2)
+            if (!isCoreLevelScaled && nativeSpellDmg > 5 && damage > nativeSpellDmg * 2)
                 damage = static_cast<int32>(nativeSpellDmg * totalSpellMult);
             else
                 damage = static_cast<int32>(damage * totalSpellMult);
@@ -3863,12 +3866,14 @@ void Global_Scaling_UnitScript::ModifyPeriodicDamageAurasTick(Unit* target, Unit
         }
     }
 
-    float dynamicScale = isWeaponBasedSpell ? 1.0f : std::max(1.0f, intrinsicDoTScale);
+    // 0x00080000u = bit 19 (SPELL_ATTR0_SCALES_WITH_CREATURE_LEVEL / legacy SPELL_ATTR0_LEVEL_DAMAGE_CALCULATION)
+	bool isCoreLevelScaled = spellInfo && ((spellInfo->Attributes & 0x00080000u) != 0);
+    float dynamicScale = (isWeaponBasedSpell || isCoreLevelScaled) ? 1.0f : std::max(1.0f, intrinsicDoTScale);
     float totalSpellMult = hasCustomOverride ? customSpellMult : (dynamicScale * rankMult);
 
     if ((!isWeaponBasedSpell || hasCustomOverride) && totalSpellMult != 1.0f)
     {
-        if (!hasCustomOverride && hasRealPointsPerLevel && nativeTickDmg > 0 && damage > nativeTickDmg * 2)
+        if (!hasCustomOverride && !isCoreLevelScaled && hasRealPointsPerLevel && nativeTickDmg > 0 && damage > nativeTickDmg * 2)
             damage = static_cast<uint32>(nativeTickDmg * totalSpellMult);
         else
             damage = static_cast<uint32>(damage * totalSpellMult);
@@ -3992,7 +3997,9 @@ void Global_Scaling_UnitScript::ModifyHealReceived(Unit* target, Unit* healer, u
 
     if (!isEnabled) return;
 
-    float dynamicScale = std::max(1.0f, intrinsicHealScale);
+    // 0x00080000u = bit 19 (SPELL_ATTR0_SCALES_WITH_CREATURE_LEVEL / legacy SPELL_ATTR0_LEVEL_DAMAGE_CALCULATION)
+	bool isCoreLevelScaled = spellInfo && ((spellInfo->Attributes & 0x00080000u) != 0);
+    float dynamicScale = isCoreLevelScaled ? 1.0f : std::max(1.0f, intrinsicHealScale);
     float totalHealMult = hasCustomHeal ? customHealMult : (dynamicScale * rankHealMult);
 
     if (totalHealMult != 1.0f)
