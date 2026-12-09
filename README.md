@@ -117,6 +117,43 @@ Turn any Overworld area into a high-stakes dungeon or raid dynamically via confi
   * **Bug-Free Exclusions**: Triggers, invisible/non-selectable/non-attackable utility NPCs, critters, and player-owned pets are strictly excluded. Dungeons and Raids are unaffected by default (`AffectInstances = 0`).
   * **Optional Capital City Raids (`AffectCityNPCs`)**: City and faction NPCs (guards, civilians, vendors, faction officers) are excluded by default (`0`), but can be enabled in the config or live via `.gscaling promote city on` to turn enemy towns and capitals into improvised raids.
 * **Synchronized Visual Scaling & Live Portrait Frames (`VisualRankUpdate.Enable = 1`):** Promoted creatures automatically inherit the matching `SizeOverride` visual scale for their new effective rank, and the server pushes modified `SMSG_CREATURE_QUERY_RESPONSE` packets to nearby players so gold Elite dragons, silver Rare dragons, and Boss skulls (`??`) update in-game with zero client patches or SQL changes. *(Note: Re-targeting a creature may be needed if it was already selected during a live command; because WotLK 3.3.5a caches rank per `Entry ID`, nearby creatures sharing the same Entry temporarily share the frame until reverted.)*
+
+## 7. Follow Named Player Level (Solo / Playerbot-Safe Dynamic Mode)
+
+By default, `mod-global-scaling` scales enemies to fixed target levels (`GlobalScaling.BaseLevel`, `Dungeon.BaseLevel`, and `Raid.BaseLevel`). If you run a solo or small private server and want enemies to dynamically match your character's level as you progress—without conflicting scans from other players or roaming Playerbots—you can enable **FollowPlayer** mode.
+
+Instead of scanning every player in the world, the module tracks **one single named player** via lightweight login, logout, and level-up hooks (`OnPlayerLogin`, `OnPlayerLogout`, `OnPlayerLevelChanged`).
+
+### Key Behavior
+- **Automatic Override:** While a tracked character is online, their current level automatically overrides `GlobalScaling.BaseLevel` (and `Dungeon.BaseLevel` / `Raid.BaseLevel` depending on your `Affect*` flags). You do not need to set `BaseLevel = 0`—your fixed values remain ready as a fallback. *(Entries in `CustomCreatures` with an explicit `BaseLevel > 0` keep their custom level.)*
+- **Multi-Alt Handoff:** You can list multiple character names in `GlobalScaling.FollowPlayer.Names` (e.g., `"Arthas, Thrall"`). The first listed character who logs in becomes the active reference; when they log out, tracking automatically hands off to another listed character if one is online.
+- **Playerbot-Safe Proximity Mode (`OnlyAroundPlayer = 1`):** In the Overworld, scaling is restricted to creatures on the same map within `GlobalScaling.FollowPlayer.Radius` yards of the tracked player. Roaming low-level Playerbots in distant zones continue fighting native-level mobs instead of getting wiped out.
+- **Clean Revert on Exit or Respawn:** When the tracked player leaves the area (beyond `Radius + 50 yd` hysteresis buffer, out of combat) or logs out with `OfflineFallback = 0`, scaled creatures—including mobs that respawn in place—cleanly revert to their cached native level, stats, size, and portrait frame.
+
+### Configuration (`mod_global_scaling.conf.dist`)
+
+| Option | Default | Description |
+| :--- | :--- | :--- |
+| `GlobalScaling.FollowPlayer.Enable` | `0` | Master toggle for named-player level tracking (`0` = fixed `BaseLevel`, `1` = follow player). |
+| `GlobalScaling.FollowPlayer.Names` | `""` | Comma-separated, case-insensitive list of eligible character names (e.g., `"Arthas, Thrall"`). Playerbots and unlisted players are ignored. |
+| `GlobalScaling.FollowPlayer.AffectOverworld` | `1` | Apply the tracked player's level to Overworld creatures. |
+| `GlobalScaling.FollowPlayer.AffectDungeons` | `1` | Apply the tracked player's level to 5-man Dungeons. |
+| `GlobalScaling.FollowPlayer.AffectRaids` | `0` | Apply the tracked player's level to Raids (keep `0` to leave Raids at `Raid.BaseLevel`). |
+| `GlobalScaling.FollowPlayer.OnlyAroundPlayer` | `0` | Overworld only. Restricts scaling to creatures around the tracked player so distant Playerbots stay safe. |
+| `GlobalScaling.FollowPlayer.Radius` | `200.0` | Scaling radius in yards (clamped `20`–`1000`) when `OnlyAroundPlayer = 1` (includes an automatic `+50 yd` out-of-combat revert buffer). |
+| `GlobalScaling.FollowPlayer.OfflineFallback` | `1` | Behavior when no listed player is online: `1` = fall back to fixed `BaseLevel` values, `0` = pause scaling and revert mobs to native stats. |
+
+> **Tip for Leveling:** The default stat multipliers in `mod_global_scaling.conf.dist` are calibrated for Level 80 Tier 10 / ICC 25HM gear. If you use `FollowPlayer` while leveling in green/blue gear, consider lowering your Overworld and Instance multipliers to match your preferred difficulty.
+
+---
+
+### Upward-Only Scaling & Clean Revert Safeguard (No Level Downgrading)
+
+By design, `mod-global-scaling` **only scales creatures upward or cleanly reverts them to their cached native stats**—it never downgrades a creature below its native `SpawnLevel`.
+
+- **Higher-level zones stay dangerous:** If your tracked character is Level 25 and enters a Level 50 zone, those enemies remain Level 50 rather than scaling down to 25.
+- **Re-scaling downward between two scaled levels works safely:** If a native Level 10 mob was previously scaled to Level 80 and you switch to `.gscaling follow me` on a Level 25 character, it cleanly recalculates from its cached native Level 10 baseline up to Level 25 (never below Level 10).
+- **Why downgrading is intentionally excluded:** WotLK 3.3.5a's exponential stat curves, flat DBC spell `BasePoints`, aggro radii, and scripted high-level boss mechanics are not symmetrical in reverse. Forcing high-level creatures below their native level introduces broken stat caches, stuck base stats after disabling the module, and erratic spell damage—a dedicated `creature_classlevelstats`-based module is better suited for Chromie-Time-style downscaling.
  
 ---
 
