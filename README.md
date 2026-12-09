@@ -11,7 +11,7 @@ Instead of using flat, one-size-fits-all multipliers, this module uses **per-exp
 
 ## 🛡️ 100% Non-Intrusive & Safe Architecture
 
-*⚠️ **Important Note:** This module scales creatures **dynamically in memory** (on-the-fly) as they spawn and enter combat. **It makes zero permanent changes to your server database (SQL)**. If you disable the module or change your configuration, all creatures instantly revert to their native Blizzard default values without requiring a database rollback.*
+*⚠️ **Important Note:** This module scales non-critters creatures **dynamically in memory** (on-the-fly) as they spawn and enter combat. **It makes zero permanent changes to your server database (SQL)**. If you disable the module or change your configuration, all creatures instantly revert to their native Blizzard default values without requiring a database rollback.*
 
 ---
 
