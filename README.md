@@ -2,9 +2,11 @@
 
 ![mod-global-scaling](https://github.com/user-attachments/assets/f754f1db-b393-4a0c-b677-b7d8f86ca398)
 
-**`mod-global-scaling`** is a C++ module for **AzerothCore 3.3.5a (Wrath of the Lich King)** that dynamically scales all world zones, dungeons, raids, and world bosses across **Vanilla**, **The Burning Crusade**, and **Wrath of the Lich King** up to **Level 80 endgame difficulty**.
+**`mod-global-scaling`** is an in-memory C++ module for **AzerothCore 3.3.5a (Wrath of the Lich King)** built and balanced **primarily for Level 80 endgame content**. It dynamically scales world zones, dungeons, raids, and world bosses across **Vanilla**, **The Burning Crusade**, and **Wrath of the Lich King** so legacy content stays challenging and rewarding at max level with no permanent database edits.
 
-Instead of using flat, one-size-fits-all multipliers, this module uses **per-expansion exponential curves**, **late-expansion catch-up modifiers**, and **individual per-instance / per-difficulty configurations** so that every piece of content in the game remains relevant, challenging, and mechanically intact at Level 80.
+Instead of flat, one-size-fits-all multipliers, all default settings are tuned around **Level 80 endgame gear and encounters** through **per-expansion exponential curves**, **late-expansion catch-up modifiers**, **individual per-instance / per-difficulty configurations**, and **optional live Overworld/Dungeon/Raid rank promotion**.
+
+All scaling runs **upward-only** in memory (creatures scale upward or revert cleanly to their cached native stats, without downgrading below their native level) and is designed to stay **Playerbot-safe**. For players who want non-80 progression or custom brackets, the module also offers optional dynamic level-tracking modes, **`FollowPlayer`** (Overworld/solo) and **`FollowInstanceLeader`** (per-instance group/raid leader), which can be paired with custom `.conf` multipliers.
 
 > **Want to customize boss encounters beyond levels and stats?** Check out **[mod-epic-bosses](https://github.com/mama128/mod-epic-bosses)**.
 ---
