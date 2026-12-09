@@ -118,19 +118,20 @@ Turn any Overworld area into a high-stakes dungeon or raid dynamically via confi
   * **Optional Capital City Raids (`AffectCityNPCs`)**: City and faction NPCs (guards, civilians, vendors, faction officers) are excluded by default (`0`), but can be enabled in the config or live via `.gscaling promote city on` to turn enemy towns and capitals into improvised raids.
 * **Synchronized Visual Scaling & Live Portrait Frames (`VisualRankUpdate.Enable = 1`):** Promoted creatures automatically inherit the matching `SizeOverride` visual scale for their new effective rank, and the server pushes modified `SMSG_CREATURE_QUERY_RESPONSE` packets to nearby players so gold Elite dragons, silver Rare dragons, and Boss skulls (`??`) update in-game with zero client patches or SQL changes. *(Note: Re-targeting a creature may be needed if it was already selected during a live command; because WotLK 3.3.5a caches rank per `Entry ID`, nearby creatures sharing the same Entry temporarily share the frame until reverted.)*
 
-## 7. Follow Named Player Level (Solo / Playerbot-Safe Dynamic Mode)
+### 7. Dynamic Level Tracking (`FollowPlayer` & `FollowInstanceLeader`)
 
-By default, `mod-global-scaling` scales enemies to fixed target levels (`GlobalScaling.BaseLevel`, `Dungeon.BaseLevel`, and `Raid.BaseLevel`). If you run a solo or small private server and want enemies to dynamically match your character's level as you progress—without conflicting scans from other players or roaming Playerbots—you can enable **FollowPlayer** mode.
+By default, `mod-global-scaling` scales enemies to fixed target levels (`GlobalScaling.BaseLevel`, `Dungeon.BaseLevel`, and `Raid.BaseLevel`). If you want enemies to dynamically match your level as you progress, the module provides **two complementary tracking modes** designed to stay safe on solo and Playerbot servers:
 
-Instead of scanning every player in the world, the module tracks **one single named player** via lightweight login, logout, and level-up hooks (`OnPlayerLogin`, `OnPlayerLogout`, `OnPlayerLevelChanged`).
+1. **`FollowPlayer` (Overworld & Solo Named Tracking):** Tracks **one single named character** via lightweight login, logout, and level-up hooks. Prevents conflicting zone rescans from other players or roaming Playerbots.
+2. **`FollowInstanceLeader` (Dungeons & Raids — Per-Instance Leader Tracking):** Tracks the **group/raid leader's level** inside each isolated dungeon or raid `InstanceId` (or your own level if running solo)—no character name list required.
 
-### Key Behavior
-- **Automatic Override:** While a tracked character is online, their current level automatically overrides `GlobalScaling.BaseLevel` (and `Dungeon.BaseLevel` / `Raid.BaseLevel` depending on your `Affect*` flags). You do not need to set `BaseLevel = 0`—your fixed values remain ready as a fallback. *(Entries in `CustomCreatures` with an explicit `BaseLevel > 0` keep their custom level.)*
-- **Multi-Alt Handoff:** You can list multiple character names in `GlobalScaling.FollowPlayer.Names` (e.g., `"Arthas, Thrall"`). The first listed character who logs in becomes the active reference; when they log out, tracking automatically hands off to another listed character if one is online.
-- **Playerbot-Safe Proximity Mode (`OnlyAroundPlayer = 1`):** In the Overworld, scaling is restricted to creatures on the same map within `GlobalScaling.FollowPlayer.Radius` yards of the tracked player. Roaming low-level Playerbots in distant zones continue fighting native-level mobs instead of getting wiped out.
-- **Clean Revert on Exit or Respawn:** When the tracked player leaves the area (beyond `Radius + 50 yd` hysteresis buffer, out of combat) or logs out with `OfflineFallback = 0`, scaled creatures—including mobs that respawn in place—cleanly revert to their cached native level, stats, size, and portrait frame.
+---
 
-### Configuration (`mod_global_scaling.conf.dist`)
+### 1. Follow Named Player (`FollowPlayer`)
+- **Automatic Override:** While a listed character is online, their current level overrides `GlobalScaling.BaseLevel` (and instance base levels if enabled). You do not need to set `BaseLevel = 0`—fixed levels remain ready as a fallback. *(Entries in `CustomCreatures` with `BaseLevel > 0` always keep their custom level.)*
+- **Multi-Alt Handoff:** List multiple character names in `GlobalScaling.FollowPlayer.Names` (e.g., `"Arthas, Thrall"`). The first listed character to log in becomes the active reference; on logout, tracking hands off to another listed character if online.
+- **Playerbot-Safe Proximity Mode (`OnlyAroundPlayer = 1`):** In the Overworld, scaling only applies to creatures on the same map within `Radius` yards of the tracked player, keeping roaming low-level Playerbots safe in distant zones.
+- **Clean Revert on Exit or Respawn:** Once the tracked player moves past `Radius + 50 yd` (out of combat) or logs out with `OfflineFallback = 0`, scaled mobs—including mobs that respawn in place—revert cleanly to their cached native level, stats, size, and portrait frame.
 
 | Option | Default | Description |
 | :--- | :--- | :--- |
@@ -138,10 +139,36 @@ Instead of scanning every player in the world, the module tracks **one single na
 | `GlobalScaling.FollowPlayer.Names` | `""` | Comma-separated, case-insensitive list of eligible character names (e.g., `"Arthas, Thrall"`). Playerbots and unlisted players are ignored. |
 | `GlobalScaling.FollowPlayer.AffectOverworld` | `1` | Apply the tracked player's level to Overworld creatures. |
 | `GlobalScaling.FollowPlayer.AffectDungeons` | `1` | Apply the tracked player's level to 5-man Dungeons. |
-| `GlobalScaling.FollowPlayer.AffectRaids` | `0` | Apply the tracked player's level to Raids (keep `0` to leave Raids at `Raid.BaseLevel`). |
+| `GlobalScaling.FollowPlayer.AffectRaids` | `0` | Apply the tracked player's level to Raids (leave `0` to keep Raids at `Raid.BaseLevel`). |
 | `GlobalScaling.FollowPlayer.OnlyAroundPlayer` | `0` | Overworld only. Restricts scaling to creatures around the tracked player so distant Playerbots stay safe. |
-| `GlobalScaling.FollowPlayer.Radius` | `200.0` | Scaling radius in yards (clamped `20`–`1000`) when `OnlyAroundPlayer = 1` (includes an automatic `+50 yd` out-of-combat revert buffer). |
-| `GlobalScaling.FollowPlayer.OfflineFallback` | `1` | Behavior when no listed player is online: `1` = fall back to fixed `BaseLevel` values, `0` = pause scaling and revert mobs to native stats. |
+| `GlobalScaling.FollowPlayer.Radius` | `200.0` | Scaling radius in yards (clamped `20`–`1000`) when `OnlyAroundPlayer = 1` (includes a `+50 yd` out-of-combat revert buffer). |
+| `GlobalScaling.FollowPlayer.OfflineFallback` | `1` | Behavior when no listed player is online: `1` = fall back to fixed `BaseLevel`, `0` = pause scaling and revert mobs to native stats. |
+
+---
+
+### 2. Follow Instance Leader (`FollowInstanceLeader`)
+- **Isolated Per Instance:** Because every dungeon and raid runs on its own `InstanceId`, multiple groups of different levels can run instances simultaneously without name lists or cross-group conflicts.
+- **Wipe & Leader-Swap Safe:** The resolved leader level is cached per `InstanceId` (so releasing spirit after a wipe never resets the raid to Level 80) and updates automatically on leader changes (`/promote`) or level-ups inside the instance.
+- **Solo Friendly:** If you enter an instance ungrouped, the module uses your own level.
+
+| Option | Default | Description |
+| :--- | :--- | :--- |
+| `GlobalScaling.FollowInstanceLeader.Enable` | `0` | Master toggle for per-instance group/raid leader level tracking. |
+| `GlobalScaling.FollowInstanceLeader.AffectDungeons` | `1` | Apply the group leader's level inside 5-man Dungeons (including UBRS, Map 229). |
+| `GlobalScaling.FollowInstanceLeader.AffectRaids` | `1` | Apply the raid leader's level inside Raid instances. |
+| `GlobalScaling.FollowInstanceLeader.PriorityOverNamed` | `1` | When both modes apply to an instance: `1` = Instance leader takes priority over `FollowPlayer.Names`; `0` = Online named player takes priority first. |
+
+> **Tip for Leveling:** The default stat multipliers in `mod_global_scaling.conf.dist` are calibrated for Level 80 Tier 10 / ICC 25HM gear. If you use `FollowPlayer` or `FollowInstanceLeader` while leveling in green/blue gear, consider lowering your Overworld and Instance multipliers to match your preferred difficulty.
+
+---
+
+### Upward-Only Scaling & Clean Revert Safeguard (No Level Downgrading)
+
+By design, `mod-global-scaling` **only scales creatures upward or cleanly reverts them to their cached native stats**—it never downgrades a creature below its native `SpawnLevel`.
+
+- **Higher-level content stays dangerous:** A Level 25 tracked player or group leader entering a Level 50 zone or dungeon faces native Level 50 enemies rather than downgraded Level 25 ones.
+- **Lowering between two scaled levels works safely:** If a native Level 10 mob was scaled to Level 80 and you switch to `.gscaling follow me` on a Level 25 character, it cleanly recalculates from its cached native Level 10 baseline up to Level 25 (never below Level 10).
+- **Why downgrading is intentionally excluded:** WotLK 3.3.5a's exponential stat curves, flat DBC spell `BasePoints`, aggro radii, and scripted high-level boss mechanics do not scale symmetrically in reverse. Forcing high-level creatures below their native level risks broken stat caches, stuck base stats after disabling the module, and erratic spell damage—a dedicated `creature_classlevelstats`-based module is better suited for Chromie-Time-style downscaling.
 
 > **Tip for Leveling:** The default stat multipliers in `mod_global_scaling.conf.dist` are calibrated for Level 80 Tier 10 / ICC 25HM gear. If you use `FollowPlayer` while leveling in green/blue gear, consider lowering your Overworld and Instance multipliers to match your preferred difficulty.
 
@@ -157,30 +184,25 @@ By design, `mod-global-scaling` **only scales creatures upward or cleanly revert
  
 ---
 
-## 🛠️ In-Game Commands
+## 🛠️ In-Game Commands (`.gscaling`)
 
-All module commands live under the `.gscaling` prefix.
+All module commands are grouped under `.gscaling`:
 
-### General & Diagnostics
-
-| Command | Security | Description |
+| Command | Security Level | Description |
 | :--- | :--- | :--- |
-| `.gscaling info` | `Player` | Displays global module status, Dungeon/Raid toggles, Visual Portrait status, base levels, Elemental armor-bypass multipliers, and Dynamic Rank settings. |
-| `.gscaling status` | `Player` | Inspects your selected target: Master & Difficulty Entry IDs, environment, level (+bonus), expansion, **Native vs. Effective Rank** (and override source), `[ELEMENTAL MELEE]` compensation, final multipliers, Health, Armor, AP, and visual scale. |
-| `.gscaling toggle` | `Administrator` | Enables or disables Global Scaling live and immediately updates nearby creatures (reverting or re-applying stats, visual sizes, and portrait frames). |
-| `.gscaling update` | `Administrator` | Forces an immediate re-scaling and visual portrait refresh on all creatures within `UpdateDistance` (or across the entire dungeon/raid). |
-
-### Rank Overrides & Dynamic Overworld Promotion
-
-| Command | Security | Description |
-| :--- | :--- | :--- |
-| `.gscaling setrank <rank\|reset>` | `Administrator` | Forces the selected creature to a specific rank (`0`/`normal`, `1`/`elite`, `2`/`rareelite`/`miniboss`, `3`/`boss`/`skull`, `4`/`rare`) or clears its override (`reset`). Triggers and utility NPCs are ignored. |
-| `.gscaling promote area [radius] [mode]` | `Administrator` | Creates a dynamic promotion zone centered on you (`10`–`1000` yd, default `150` yd). Modes: `trash` (Normal→Elite, Rare→RareElite), `elite` (Elite/RareElite→Boss), or `both` *(default)*. |
-| `.gscaling promote trash [on\|off]` | `Administrator` | Toggles global Overworld promotion for **Normal → Elite** and **Rare → RareElite** (omitting `on\|off` toggles the current state). |
-| `.gscaling promote elite [on\|off]` | `Administrator` | Toggles global Overworld promotion for **Elite / RareElite → Skull Boss** (omitting `on\|off` toggles the current state). |
-| `.gscaling promote city [on\|off]` | `Administrator` | Toggles whether city and faction NPCs (guards, civilians, vendors, faction officers) are eligible for dynamic promotion. |
-| `.gscaling promote status` | `Player` | Displays global promotion switches (including Dungeon/Raid permissions) and lists all active dynamic area zones with coordinates and radii. |
-| `.gscaling promote clear` | `Administrator` | Clears all active dynamic area zones, disables global Overworld promotion, and reverts nearby creatures and portrait frames to native values. |
+| `.gscaling info` | Player | Displays current module status, fixed base levels, `FollowPlayer` and `FollowInstanceLeader` states, elemental armor-bypass compensation multipliers, and Dynamic Overworld Rank promotion flags. |
+| `.gscaling status` | Player | Inspects the currently targeted creature: native vs. effective rank, rank source, active `[FOLLOW]` / `[LEADER]` / `[CUSTOM MOB]` / `[ELEMENTAL MELEE]` tags, multipliers, and final stats. |
+| `.gscaling promote status` | Player | Displays global Overworld promotion settings and lists all active dynamic promoted areas with coordinates and radii. |
+| `.gscaling toggle` | Administrator | Toggles Global Scaling ON or OFF live and refreshes nearby creatures (or the entire instance), cleanly reverting stats and visual portraits when disabled. |
+| `.gscaling update` | Administrator | Forces an immediate re-scan and stat/portrait refresh on nearby Overworld creatures (`UpdateDistance` / `FollowPlayer.Radius`) or the entire current Dungeon/Raid (`5000 yd`). |
+| `.gscaling setrank <rank\|reset>` | Administrator | Overrides the targeted creature's effective rank live (`0`/`normal`/`trash`, `1`/`elite`/`commander`, `2`/`rareelite`/`bossnonskull`, `3`/`boss`/`skull`, `4`/`rare`) or clears the override (`reset`/`clear`/`off`). |
+| `.gscaling follow <me\|PlayerName\|off\|status>` | Administrator | Dynamically locks `FollowPlayer` onto yourself (`me`) or a specific online character (`PlayerName`), disables named-player tracking (`off`), or displays full `FollowPlayer` & `FollowInstanceLeader` status (`status` or no argument). |
+| `.gscaling follow leader [on\|off]` | Administrator | Toggles `FollowInstanceLeader` mode live for Dungeons and Raids (omitting `on`/`off` flips the current state) and refreshes the current instance if you are inside one. |
+| `.gscaling promote trash [on\|off]` | Administrator | Toggles global Overworld promotion of Normal → Elite and Rare → RareElite creatures (omitting `on`/`off` flips the current state). |
+| `.gscaling promote elite [on\|off]` | Administrator | Toggles global Overworld promotion of Elite / RareElite → Boss (Skull) creatures. |
+| `.gscaling promote city [on\|off]` | Administrator | Toggles whether Dynamic Rank Promotion affects friendly/city/faction NPCs and guards. |
+| `.gscaling promote area [radius] [trash\|elite\|both]` | Administrator | Creates a temporary promoted zone centered on your position (default radius from config, clamped `10`–`1000 yd`; default mode `both`) to turn any Overworld area into an improvised dungeon or raid. |
+| `.gscaling promote clear` | Administrator | Clears all active dynamic promoted areas, disables global Overworld promotion, and reverts nearby creatures and client portrait frames to native values. |
 
 ### Quick Usage Examples
 
