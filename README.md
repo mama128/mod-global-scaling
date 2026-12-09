@@ -77,15 +77,15 @@ Open-world creatures are scaled globally (or per expansion/continent) by their s
 - **`RareElite`** (`rank == 2`) — Rare elite spawns
 - **`Boss`** (`rank == 3`) — Outdoor raid/world bosses (Skull)
 - **`Rare`** (`rank == 4`) — Standard rare spawns
-- **`Trigger`** (`rank == 5` / `IsTrigger`) — Environmental hazards, traps & invisible casters
+- **`Trigger`** (`rank == 5` / `IsTrigger`) — Environmental hazards, traps & invisible casters ( Only Gm can see them )
 
 #### Dungeons & Raids (Per-Instance & Per-Difficulty)
 Every single dungeon and raid map ID in Vanilla, TBC, and WotLK is pre-configured in `mod_global_scaling.conf.dist` with 5 distinct rank tiers per difficulty (`0` = Normal / 10M, `1` = Heroic / 25M / 40M, `2` = 10M Heroic, `3` = 25M Heroic):
 - **`Trash`** (`rank == 0`, plus `rank == 4` Rare fallback) — Normal non-elite mobs, minor non-elite adds & non-elite rares *(typically only occurs if a non-elite rare is manually spawned inside an instance via `.npc add` or forced to rank `4`)*
-- **`Commander`** (`rank == 1`) — Standard dungeon/raid elites, elite adds
-- **`BossNonSkull`** (`rank == 2`, or dungeon boss / `ForceBossCreatures`) — Dungeon bosses & rare-elite bosses
-- **`BossSkull`** (`rank == 3`) — Raid bosses & skull-level encounters
-- **`Trigger`** (`rank == 5` / `IsTrigger`) — Environmental hazards, traps & invisible casters
+- **`Commander`** (`rank == 1`) — Standard dungeon/raid elites & Most elite adds
+- **`BossNonSkull`** (`rank == 2`, or dungeon boss / `ForceBossCreatures`) — Dungeon bosses, rare-elite bosses & Some elite adds
+- **`BossSkull`** (`rank == 3`) — Raid bosses & Some Skull elite adds
+- **`Trigger`** (`rank == 5` / `IsTrigger`) — Environmental hazards, traps & invisible casters ( Only Gm can see them )
 - 
 ### 5. Custom Overrides (Creatures, Spells, and Visual Model Size)
 Fine-tune specific encounters without recompiling:
