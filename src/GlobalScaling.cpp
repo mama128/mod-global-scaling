@@ -25,6 +25,7 @@
 #include "SpellInfo.h"
 #include "DBCStores.h"
 #include "ObjectMgr.h"
+#include "ObjectAccessor.h"
 #include "Opcodes.h"
 #include "WorldPacket.h"
 #include "WorldSession.h"
@@ -65,6 +66,15 @@ namespace
         std::transform(str.begin(), str.end(), str.begin(),
             [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
         return str;
+    }
+
+    std::string TrimCopy(std::string const& str)
+    {
+        size_t first = str.find_first_not_of(" \t\r\n");
+        if (first == std::string::npos)
+            return "";
+        size_t last = str.find_last_not_of(" \t\r\n");
+        return str.substr(first, last - first + 1);
     }
 
     WorldPacket BuildCreatureQueryPacket(CreatureTemplate const* ci, uint32 entry, uint32 visualRank, uint32 visualTypeFlags, LocaleConstant loc_idx)
@@ -151,6 +161,15 @@ namespace GlobalScaleConfig
     std::atomic<bool> isConfigInit(false);
     std::atomic<bool> hasDynamicCreatureRanks(false);
     std::atomic<bool> hasActiveVisualOverrides(false);
+    std::atomic<uint64> ScalingRevision(1);
+
+    // Follow-Player live runtime state (never nest locks with ConfigRWLock/CacheMutex)
+    std::atomic<uint64> FollowPlayerTrackedGuid(0);
+    std::atomic<uint32> FollowPlayerActiveLevel(0);
+    std::atomic<bool> FollowPlayerManualOverride(false);
+    std::mutex FollowPlayerMutex;
+    std::string FollowPlayerTrackedName;
+
     std::shared_mutex ConfigRWLock;
     std::shared_mutex CacheMutex;
     std::mutex DynamicRanksMutex;
@@ -166,6 +185,17 @@ namespace GlobalScaleConfig
     uint32 PeriodicCheckInterval = 1000;
     uint32 MinNativeLevel = 14;
     float UpdateDistance = 150.0f;
+
+    // Follow-Player configuration (solo/named-player level tracking)
+    bool FollowPlayerEnable = false;
+    std::vector<std::string> FollowPlayerNamesRaw;
+    std::unordered_set<std::string> FollowPlayerNamesLower;
+    bool FollowPlayerAffectOverworld = true;
+    bool FollowPlayerAffectDungeons = true;
+    bool FollowPlayerAffectRaids = false;
+    bool FollowPlayerOnlyAroundPlayer = false;
+    float FollowPlayerRadius = 200.0f;
+    bool FollowPlayerOfflineFallback = true;
 
     bool CatchUpEnable = true;
     bool CatchUpAffectInstances = false;
@@ -248,6 +278,8 @@ namespace GlobalScaleConfig
         uint32 Entry;
         uint32 NativeLevel;
         uint32 SpawnLevel;
+        uint32 ScaledLevel;
+        uint64 AppliedRevision;
         float MinDmg;
         float MaxDmg;
         float MinOffHandDmg;
@@ -292,6 +324,90 @@ namespace GlobalScaleConfig
 
     void SchedulePeriodicCheck(Creature* creature);
     bool ApplyScalingToCreature(Creature* creature, bool damageOnly = false, bool forceVisualSync = false);
+
+    std::string GetTrackedPlayerName()
+    {
+        std::lock_guard<std::mutex> lock(FollowPlayerMutex);
+        return FollowPlayerTrackedName;
+    }
+
+    void SetTrackedPlayer(Player const* player, bool manualOverride)
+    {
+        if (!player)
+            return;
+
+        FollowPlayerTrackedGuid.store(player->GetGUID().GetRawValue(), std::memory_order_release);
+        FollowPlayerActiveLevel.store(player->GetLevel(), std::memory_order_release);
+        FollowPlayerManualOverride.store(manualOverride, std::memory_order_release);
+        {
+            std::lock_guard<std::mutex> lock(FollowPlayerMutex);
+            FollowPlayerTrackedName = player->GetName();
+        }
+        ScalingRevision.fetch_add(1, std::memory_order_release);
+    }
+
+    void ClearTrackedPlayer(bool clearManualOverride)
+    {
+        FollowPlayerTrackedGuid.store(0, std::memory_order_release);
+        FollowPlayerActiveLevel.store(0, std::memory_order_release);
+        if (clearManualOverride)
+            FollowPlayerManualOverride.store(false, std::memory_order_release);
+        {
+            std::lock_guard<std::mutex> lock(FollowPlayerMutex);
+            FollowPlayerTrackedName.clear();
+        }
+        ScalingRevision.fetch_add(1, std::memory_order_release);
+    }
+
+    // Must be called ONLY when no GlobalScaleConfig locks are held
+    bool TryAttachOnlineConfiguredFollowPlayer(uint64 excludeGuid = 0)
+    {
+        bool followEnabled = false;
+        std::vector<std::string> namesCopy;
+        {
+            std::shared_lock<std::shared_mutex> configLock(ConfigRWLock);
+            followEnabled = FollowPlayerEnable;
+            namesCopy = FollowPlayerNamesRaw;
+        }
+
+        if (!followEnabled || namesCopy.empty())
+            return false;
+
+        for (std::string const& rawName : namesCopy)
+        {
+            if (Player* onlinePlayer = ObjectAccessor::FindPlayerByName(rawName, false))
+            {
+                if (onlinePlayer->IsInWorld() && onlinePlayer->GetGUID().GetRawValue() != excludeGuid)
+                {
+                    SetTrackedPlayer(onlinePlayer, false);
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    // Map-thread-safe distance check against the single tracked player on the same map
+    bool IsCreatureWithinTrackedPlayerRange(Creature const* creature, uint64 trackedGuid, float radius)
+    {
+        if (!creature || trackedGuid == 0)
+            return false;
+
+        Map const* map = creature->FindMap();
+        if (!map)
+            return false;
+
+        Map::PlayerList const& players = map->GetPlayers();
+        for (Map::PlayerList::const_iterator itr = players.begin(); itr != players.end(); ++itr)
+        {
+            Player const* player = itr->GetSource();
+            if (player && player->IsInWorld() && player->GetGUID().GetRawValue() == trackedGuid)
+                return creature->IsWithinDistInMap(player, radius);
+        }
+
+        return false;
+    }
 
     bool TryGetDynamicCreatureRank(uint64 guid, uint8& outRank)
     {
@@ -480,6 +596,25 @@ namespace GlobalScaleConfig
         return result;
     }
 
+    void ParsePlayerNameList(std::string const& str, std::vector<std::string>& outRaw, std::unordered_set<std::string>& outLower)
+    {
+        outRaw.clear();
+        outLower.clear();
+
+        std::stringstream ss(str);
+        std::string item;
+        while (std::getline(ss, item, ','))
+        {
+            std::string trimmed = TrimCopy(item);
+            if (!trimmed.empty())
+            {
+                std::string lower = ToLowerCopy(trimmed);
+                if (outLower.insert(lower).second)
+                    outRaw.push_back(trimmed);
+            }
+        }
+    }
+
     std::map<uint32, uint8> ParseCreatureRanks(std::string const& str)
     {
         std::map<uint32, uint8> result;
@@ -594,6 +729,7 @@ namespace GlobalScaleConfig
 
     void Load(bool reload)
     {
+        bool configFollowEnabled = false;
         {
             std::unique_lock<std::shared_mutex> lock(ConfigRWLock);
 
@@ -610,6 +746,16 @@ namespace GlobalScaleConfig
             PeriodicCheckInterval = sConfigMgr->GetOption<uint32>("GlobalScaling.PeriodicCheckInterval", 1000);
             MinNativeLevel = sConfigMgr->GetOption<uint32>("GlobalScaling.MinNativeLevel", 14);
             UpdateDistance = sConfigMgr->GetOption<float>("GlobalScaling.UpdateDistance", 150.0f);
+
+            FollowPlayerEnable = sConfigMgr->GetOption<bool>("GlobalScaling.FollowPlayer.Enable", false);
+            ParsePlayerNameList(sConfigMgr->GetOption<std::string>("GlobalScaling.FollowPlayer.Names", ""), FollowPlayerNamesRaw, FollowPlayerNamesLower);
+            FollowPlayerAffectOverworld = sConfigMgr->GetOption<bool>("GlobalScaling.FollowPlayer.AffectOverworld", true);
+            FollowPlayerAffectDungeons = sConfigMgr->GetOption<bool>("GlobalScaling.FollowPlayer.AffectDungeons", true);
+            FollowPlayerAffectRaids = sConfigMgr->GetOption<bool>("GlobalScaling.FollowPlayer.AffectRaids", false);
+            FollowPlayerOnlyAroundPlayer = sConfigMgr->GetOption<bool>("GlobalScaling.FollowPlayer.OnlyAroundPlayer", false);
+            FollowPlayerRadius = std::clamp(sConfigMgr->GetOption<float>("GlobalScaling.FollowPlayer.Radius", 200.0f), 20.0f, 1000.0f);
+            FollowPlayerOfflineFallback = sConfigMgr->GetOption<bool>("GlobalScaling.FollowPlayer.OfflineFallback", true);
+            configFollowEnabled = FollowPlayerEnable;
 
             CatchUpEnable = sConfigMgr->GetOption<bool>("GlobalScaling.CatchUp.Enable", true);
             CatchUpAffectInstances = sConfigMgr->GetOption<bool>("GlobalScaling.CatchUp.AffectInstances", false);
@@ -772,22 +918,21 @@ namespace GlobalScaleConfig
         // Acquired only after releasing ConfigRWLock (no nested locks)
         if (reload)
         {
-            bool isEnabled = true;
+            ScalingRevision.fetch_add(1, std::memory_order_release);
+
+            if (!configFollowEnabled)
             {
-                std::shared_lock<std::shared_mutex> configLock(ConfigRWLock);
-                isEnabled = Enable;
+                ClearTrackedPlayer(true);
+            }
+            else if (!FollowPlayerManualOverride.load(std::memory_order_acquire))
+            {
+                if (!TryAttachOnlineConfiguredFollowPlayer())
+                    ClearTrackedPlayer(false);
             }
 
-            if (isEnabled)
             {
-                {
-                    std::unique_lock<std::shared_mutex> cacheLock(CacheMutex);
-                    scaledCreatures.clear();
-                }
-                {
-                    std::lock_guard<std::mutex> visLock(VisualRankMutex);
-                    playerSentVisualRanks.clear();
-                }
+                std::lock_guard<std::mutex> visLock(VisualRankMutex);
+                playerSentVisualRanks.clear();
             }
         }
     }
@@ -1085,12 +1230,17 @@ namespace GlobalScaleConfig
         uint64 creatureGuid = creature->GetGUID().GetRawValue();
         uint32 masterEntry = creature->GetEntry();
         uint32 mapId = map->GetId();
+        uint64 currentRevision = ScalingRevision.load(std::memory_order_acquire);
 
         // Step 1: Read dynamic per-GUID rank override (short lock, released immediately)
         uint8 dynRankOverride = RANK_NORMAL;
         bool hasDynRankOverride = TryGetDynamicCreatureRank(creatureGuid, dynRankOverride);
 
-        // Step 2: Snapshot all config values & compute scale context (short lock, released before any CacheMutex or creature setter)
+        // Step 2: Snapshot FollowPlayer live atomics
+        uint64 trackedFollowGuid = FollowPlayerTrackedGuid.load(std::memory_order_acquire);
+        uint32 activeFollowLevel = FollowPlayerActiveLevel.load(std::memory_order_acquire);
+
+        // Step 3: Snapshot all config values & compute scale context (short lock, released before any CacheMutex or creature setter)
         CreatureScaleContext ctx;
         bool isExcluded = false;
         bool isEligible = false;
@@ -1107,6 +1257,12 @@ namespace GlobalScaleConfig
         float catchUpTBCMaxBonus = 1.45f;
         float elementalMeleeMult = 0.38f;
         float scaleMult = 1.0f;
+
+        bool followApplyHere = false;
+        bool followOnlyAround = false;
+        float followRadius = 200.0f;
+        bool followOfflineFallback = true;
+        bool hasCustomBaseLevel = false;
 
         {
             std::shared_lock<std::shared_mutex> configLock(ConfigRWLock);
@@ -1126,12 +1282,24 @@ namespace GlobalScaleConfig
                 elementalMeleeMult = ElementalMeleeMult;
 
                 baseLevel = ctx.IsRaid ? RaidBaseLevel : (ctx.IsDungeon ? DungeonBaseLevel : BaseLevel);
+
+                followApplyHere = FollowPlayerEnable && (
+                    (ctx.IsRaid && FollowPlayerAffectRaids) ||
+                    (ctx.IsDungeon && FollowPlayerAffectDungeons) ||
+                    (!ctx.IsDungeon && !ctx.IsRaid && FollowPlayerAffectOverworld));
+                followOnlyAround = FollowPlayerOnlyAroundPlayer;
+                followRadius = FollowPlayerRadius;
+                followOfflineFallback = FollowPlayerOfflineFallback;
+
                 auto itCustom = CustomCreatures.find(masterEntry);
                 if (itCustom == CustomCreatures.end() && cInfo->Entry != masterEntry)
                     itCustom = CustomCreatures.find(cInfo->Entry);
 
                 if (itCustom != CustomCreatures.end() && itCustom->second.BaseLevel > 0)
+                {
                     baseLevel = itCustom->second.BaseLevel;
+                    hasCustomBaseLevel = true;
+                }
 
                 minNativeLevel = MinNativeLevel;
                 catchUpEnable = CatchUpEnable;
@@ -1194,6 +1362,36 @@ namespace GlobalScaleConfig
 
         if (isExcluded)
             return false;
+
+        // Apply FollowPlayer level & optional Overworld proximity filtering
+        if (isEligible && followApplyHere)
+        {
+            if (activeFollowLevel > 0 && trackedFollowGuid != 0)
+            {
+                if (!hasCustomBaseLevel)
+                    baseLevel = activeFollowLevel;
+
+                if (!ctx.IsDungeon && !ctx.IsRaid && followOnlyAround)
+                {
+                    bool wasScaled = false;
+                    {
+                        std::shared_lock<std::shared_mutex> lock(CacheMutex);
+                        wasScaled = (scaledCreatures.count(creatureGuid) > 0);
+                    }
+
+                    // Add +50 yd hysteresis buffer for already-scaled mobs and never drop scaling mid-combat
+                    float checkRadius = wasScaled ? (followRadius + 50.0f) : followRadius;
+                    if (!creature->IsInCombat() && !IsCreatureWithinTrackedPlayerRange(creature, trackedFollowGuid, checkRadius))
+                    {
+                        isEligible = false;
+                    }
+                }
+            }
+            else if (!followOfflineFallback)
+            {
+                isEligible = false;
+            }
+        }
 
         CreatureTemplate const* queryTemplate = sObjectMgr->GetCreatureTemplate(masterEntry);
         if (!queryTemplate)
@@ -1263,6 +1461,8 @@ namespace GlobalScaleConfig
                     auto itBase = creatureBaseStatsCache.find(creatureGuid);
                     if (itBase != creatureBaseStatsCache.end())
                     {
+                        itBase->second.ScaledLevel = baseStats.SpawnLevel;
+                        itBase->second.AppliedRevision = currentRevision;
                         itBase->second.VisualRank = queryTemplate->rank;
                         itBase->second.VisualTypeFlags = queryTemplate->type_flags;
                         itBase->second.VisualRankOverridden = false;
@@ -1300,6 +1500,8 @@ namespace GlobalScaleConfig
                 uint32 tMinLvl = cInfo->minlevel > 0 ? cInfo->minlevel : 1;
                 baseStats.NativeLevel = tMinLvl;
                 baseStats.SpawnLevel = creature->GetLevel();
+                baseStats.ScaledLevel = baseStats.SpawnLevel;
+                baseStats.AppliedRevision = 0;
 
                 baseStats.MinDmg = creature->GetFloatValue(UNIT_FIELD_MINDAMAGE);
                 baseStats.MaxDmg = creature->GetFloatValue(UNIT_FIELD_MAXDAMAGE);
@@ -1434,12 +1636,15 @@ namespace GlobalScaleConfig
         float intrinsicDoTScale   = std::pow(spellLevelRatio, ctx.Exponents.DoT) * catchUpMod;
         float intrinsicHealScale  = std::pow(spellLevelRatio, ctx.Exponents.Heal) * catchUpMod;
 
-        if (!alreadyScaled || baseStats.IntrinsicSpellScale != intrinsicSpellScale || baseStats.IntrinsicDmgScale != intrinsicDmgScale)
+        uint32 appliedLevel = isTrigger ? baseStats.SpawnLevel : static_cast<uint32>(targetLevel);
+
         {
             std::unique_lock<std::shared_mutex> lock(CacheMutex);
             auto it = creatureBaseStatsCache.find(creatureGuid);
             if (it != creatureBaseStatsCache.end())
             {
+                it->second.ScaledLevel = appliedLevel;
+                it->second.AppliedRevision = currentRevision;
                 it->second.IntrinsicDmgScale = intrinsicDmgScale;
                 it->second.IntrinsicSpellScale = intrinsicSpellScale;
                 it->second.IntrinsicDoTScale = intrinsicDoTScale;
@@ -1664,17 +1869,25 @@ namespace GlobalScaleConfig
 
                     bool isEnabled = true;
                     bool visualEnabled = true;
-                    uint32 baseLvl = 80;
+                    bool followOnlyAround = false;
+                    bool followEnable = false;
+                    bool followAffectOverworld = true;
+                    float followRadius = 200.0f;
                     {
                         std::shared_lock<std::shared_mutex> configLock(ConfigRWLock);
                         isEnabled = Enable;
                         visualEnabled = VisualRankUpdateEnable;
-                        baseLvl = BaseLevel;
+                        followEnable = FollowPlayerEnable;
+                        followAffectOverworld = FollowPlayerAffectOverworld;
+                        followOnlyAround = FollowPlayerOnlyAroundPlayer;
+                        followRadius = FollowPlayerRadius;
                     }
 
+                    uint64 currentRevision = ScalingRevision.load(std::memory_order_acquire);
                     bool isScaled = false;
                     bool entryChanged = false;
                     bool statsReverted = false;
+                    bool revisionChanged = false;
                     bool visualOverridden = false;
                     uint32 cachedVisualRank = 0;
                     uint32 cachedVisualFlags = 0;
@@ -1698,9 +1911,13 @@ namespace GlobalScaleConfig
                                 {
                                     entryChanged = true;
                                 }
+                                else if (baseStats.AppliedRevision != currentRevision)
+                                {
+                                    revisionChanged = true;
+                                }
                                 else if ((creature->GetMaxHealth() == baseStats.OriginalMaxHealth && baseStats.OriginalMaxHealth != baseStats.ScaledMaxHealth) ||
                                          (creature->GetFloatValue(UNIT_FIELD_MINDAMAGE) <= baseStats.MinDmg * 1.05f && baseStats.ScaledMinDmg > baseStats.MinDmg * 1.1f) ||
-                                         (!creature->IsTrigger() && creature->GetLevel() == baseStats.SpawnLevel && creature->GetLevel() < baseLvl))
+                                         (!creature->IsTrigger() && creature->GetLevel() == baseStats.SpawnLevel && baseStats.SpawnLevel != baseStats.ScaledLevel))
                                 {
                                     statsReverted = true;
                                 }
@@ -1722,9 +1939,20 @@ namespace GlobalScaleConfig
                         isScaled = false;
                     }
 
-                    if (isEnabled && !isScaled) {
-                        ApplyScalingToCreature(creature, false);
-                    } else if (!isEnabled && isScaled) {
+                    // If OnlyAroundPlayer is active in Overworld, re-evaluate scaled mobs once the tracked player leaves range
+                    bool leftFollowRadius = false;
+                    if (isEnabled && isScaled && !revisionChanged && followEnable && followAffectOverworld && followOnlyAround && !creature->IsInCombat())
+                    {
+                        Map* map = creature->FindMap();
+                        if (map && !map->IsDungeon() && !map->IsRaid())
+                        {
+                            uint64 trackedGuid = FollowPlayerTrackedGuid.load(std::memory_order_acquire);
+                            if (trackedGuid != 0 && !IsCreatureWithinTrackedPlayerRange(creature, trackedGuid, followRadius + 50.0f))
+                                leftFollowRadius = true;
+                        }
+                    }
+
+                    if ((isEnabled && (!isScaled || revisionChanged || leftFollowRadius)) || (!isEnabled && isScaled)) {
                         ApplyScalingToCreature(creature, false);
                     } else if (isEnabled && isScaled) {
                         if (visualEnabled && visualOverridden) {
@@ -1804,6 +2032,8 @@ void Global_Scaling_CreatureScript::OnCreatureAddWorld(Creature* creature)
                 uint32 tMinLvl = cInfo->minlevel > 0 ? cInfo->minlevel : 1;
                 baseStats.NativeLevel = tMinLvl;
                 baseStats.SpawnLevel = creature->GetLevel();
+                baseStats.ScaledLevel = baseStats.SpawnLevel;
+                baseStats.AppliedRevision = 0;
 
                 baseStats.MinDmg = creature->GetFloatValue(UNIT_FIELD_MINDAMAGE);
                 baseStats.MaxDmg = creature->GetFloatValue(UNIT_FIELD_MAXDAMAGE);
@@ -1907,6 +2137,84 @@ void Global_Scaling_CreatureScript::OnCreatureRemoveWorld(Creature* creature)
 
 Global_Scaling_PlayerScript::Global_Scaling_PlayerScript() : PlayerScript("Global_Scaling_PlayerScript") { }
 
+void Global_Scaling_PlayerScript::OnPlayerLogin(Player* player)
+{
+    if (!player) return;
+
+    GlobalScaleConfig::EnsureConfigLoaded();
+
+    bool shouldTrack = false;
+    float refreshDist = 200.0f;
+    {
+        std::shared_lock<std::shared_mutex> configLock(GlobalScaleConfig::ConfigRWLock);
+        if (GlobalScaleConfig::FollowPlayerEnable && !GlobalScaleConfig::FollowPlayerManualOverride.load(std::memory_order_acquire))
+        {
+            std::string lowerName = ToLowerCopy(player->GetName());
+            if (GlobalScaleConfig::FollowPlayerNamesLower.count(lowerName) > 0 &&
+                GlobalScaleConfig::FollowPlayerTrackedGuid.load(std::memory_order_acquire) == 0)
+            {
+                shouldTrack = true;
+                refreshDist = std::max(GlobalScaleConfig::UpdateDistance, GlobalScaleConfig::FollowPlayerRadius);
+            }
+        }
+    }
+
+    if (!shouldTrack)
+        return;
+
+    GlobalScaleConfig::SetTrackedPlayer(player, false);
+
+    player->m_Events.AddEvent(new GlobalScalingBasicEvent(
+        [player, refreshDist]()
+        {
+            if (!player || !player->IsInWorld()) return;
+            Map* curMap = player->FindMap();
+            if (!curMap) return;
+
+            float dist = (curMap->IsNonRaidDungeon() || curMap->IsRaid()) ? 5000.0f : refreshDist;
+            GlobalScaleConfig::RefreshCreaturesInRange(player, dist, false);
+        }
+    ), player->m_Events.CalculateTime(1200));
+}
+
+void Global_Scaling_PlayerScript::OnPlayerLogout(Player* player)
+{
+    if (!player) return;
+
+    uint64 guid = player->GetGUID().GetRawValue();
+    if (GlobalScaleConfig::FollowPlayerTrackedGuid.load(std::memory_order_acquire) != guid)
+        return;
+
+    GlobalScaleConfig::ClearTrackedPlayer(true);
+
+    // If another configured player is currently online, seamlessly hand over tracking
+    GlobalScaleConfig::TryAttachOnlineConfiguredFollowPlayer(guid);
+}
+
+void Global_Scaling_PlayerScript::OnPlayerLevelChanged(Player* player, uint8 /*oldLevel*/)
+{
+    if (!player) return;
+
+    uint64 guid = player->GetGUID().GetRawValue();
+    if (GlobalScaleConfig::FollowPlayerTrackedGuid.load(std::memory_order_acquire) != guid)
+        return;
+
+    GlobalScaleConfig::FollowPlayerActiveLevel.store(player->GetLevel(), std::memory_order_release);
+    GlobalScaleConfig::ScalingRevision.fetch_add(1, std::memory_order_release);
+
+    float refreshDist = 200.0f;
+    {
+        std::shared_lock<std::shared_mutex> configLock(GlobalScaleConfig::ConfigRWLock);
+        refreshDist = std::max(GlobalScaleConfig::UpdateDistance, GlobalScaleConfig::FollowPlayerRadius);
+    }
+
+    if (Map* curMap = player->FindMap())
+    {
+        float dist = (curMap->IsNonRaidDungeon() || curMap->IsRaid()) ? 5000.0f : refreshDist;
+        GlobalScaleConfig::RefreshCreaturesInRange(player, dist, false);
+    }
+}
+
 void Global_Scaling_PlayerScript::OnPlayerMapChanged(Player* player)
 {
     if (!player) return;
@@ -1918,12 +2226,16 @@ void Global_Scaling_PlayerScript::OnPlayerMapChanged(Player* player)
     }
 
     GlobalScaleConfig::EnsureConfigLoaded();
-    bool enable, affectDungeons, affectRaids;
+    bool enable, affectDungeons, affectRaids, followEnable, followOnlyAround;
+    float followRadius = 200.0f;
     {
         std::shared_lock<std::shared_mutex> configLock(GlobalScaleConfig::ConfigRWLock);
         enable = GlobalScaleConfig::Enable;
         affectDungeons = GlobalScaleConfig::AffectDungeons;
         affectRaids = GlobalScaleConfig::AffectRaids;
+        followEnable = GlobalScaleConfig::FollowPlayerEnable;
+        followOnlyAround = GlobalScaleConfig::FollowPlayerOnlyAroundPlayer;
+        followRadius = GlobalScaleConfig::FollowPlayerRadius;
     }
 
     if (!enable) return;
@@ -1935,20 +2247,36 @@ void Global_Scaling_PlayerScript::OnPlayerMapChanged(Player* player)
     bool isRaid = map->IsRaid() && (mapId != 229);
     bool isDungeon = !isRaid && (map->IsNonRaidDungeon() || mapId == 229);
 
-    if (isDungeon && !affectDungeons) return;
-    if (isRaid && !affectRaids) return;
-    if (!isDungeon && !isRaid) return;
+    if (isDungeon || isRaid)
+    {
+        if (isDungeon && !affectDungeons) return;
+        if (isRaid && !affectRaids) return;
 
-    player->m_Events.AddEvent(new GlobalScalingBasicEvent(
-        [player]()
-        {
-            if (!player || !player->IsInWorld()) return;
-            Map* curMap = player->FindMap();
-            if (!curMap || (!curMap->IsNonRaidDungeon() && !curMap->IsRaid())) return;
+        player->m_Events.AddEvent(new GlobalScalingBasicEvent(
+            [player]()
+            {
+                if (!player || !player->IsInWorld()) return;
+                Map* curMap = player->FindMap();
+                if (!curMap || (!curMap->IsNonRaidDungeon() && !curMap->IsRaid())) return;
 
-            GlobalScaleConfig::RefreshCreaturesInRange(player, 5000.0f);
-        }
-    ), player->m_Events.CalculateTime(1500));
+                GlobalScaleConfig::RefreshCreaturesInRange(player, 5000.0f);
+            }
+        ), player->m_Events.CalculateTime(1500));
+    }
+    else if (followEnable && followOnlyAround &&
+             GlobalScaleConfig::FollowPlayerTrackedGuid.load(std::memory_order_acquire) == player->GetGUID().GetRawValue())
+    {
+        player->m_Events.AddEvent(new GlobalScalingBasicEvent(
+            [player, followRadius]()
+            {
+                if (!player || !player->IsInWorld()) return;
+                Map* curMap = player->FindMap();
+                if (!curMap || curMap->IsNonRaidDungeon() || curMap->IsRaid()) return;
+
+                GlobalScaleConfig::RefreshCreaturesInRange(player, followRadius, false);
+            }
+        ), player->m_Events.CalculateTime(1200));
+    }
 }
 
 global_scaling_commandscript::global_scaling_commandscript() : CommandScript("global_scaling_commandscript") { }
@@ -1972,6 +2300,7 @@ ChatCommandTable global_scaling_commandscript::GetCommands() const
         { "status",  HandleScalingStatusCommand,  SEC_PLAYER,        Console::No },
         { "update",  HandleScalingUpdateCommand,  SEC_ADMINISTRATOR, Console::No },
         { "setrank", HandleScalingSetRankCommand, SEC_ADMINISTRATOR, Console::No },
+        { "follow",  HandleFollowCommand,         SEC_ADMINISTRATOR, Console::No },
         { "promote", promoteCommandTable }
     };
 
@@ -1990,6 +2319,8 @@ bool global_scaling_commandscript::HandleScalingToggleCommand(ChatHandler* handl
         newState = GlobalScaleConfig::Enable;
         dist = GlobalScaleConfig::UpdateDistance;
     }
+
+    GlobalScaleConfig::ScalingRevision.fetch_add(1, std::memory_order_release);
 
     Player* player = handler->GetSession() ? handler->GetSession()->GetPlayer() : nullptr;
     if (player)
@@ -2010,8 +2341,9 @@ bool global_scaling_commandscript::HandleScalingInfoCommand(ChatHandler* handler
     GlobalScaleConfig::EnsureConfigLoaded();
 
     bool enable, dungeons, raids, dynEnable, dynTrash, dynElite, dynCity, dynDungeons, dynRaids, visualUpdate;
+    bool followEnable, followOW, followDun, followRaid, followOnlyAround, followFallback;
     uint32 owLvl, dunLvl, raidLvl, minLvl, delay;
-    float elemMelee, elemWeaponSpell;
+    float elemMelee, elemWeaponSpell, followRadius;
     size_t zoneCount, forceRankCount;
 
     {
@@ -2027,6 +2359,13 @@ bool global_scaling_commandscript::HandleScalingInfoCommand(ChatHandler* handler
         visualUpdate = GlobalScaleConfig::VisualRankUpdateEnable;
         elemMelee = GlobalScaleConfig::ElementalMeleeMult;
         elemWeaponSpell = GlobalScaleConfig::ElementalWeaponSpellMult;
+        followEnable = GlobalScaleConfig::FollowPlayerEnable;
+        followOW = GlobalScaleConfig::FollowPlayerAffectOverworld;
+        followDun = GlobalScaleConfig::FollowPlayerAffectDungeons;
+        followRaid = GlobalScaleConfig::FollowPlayerAffectRaids;
+        followOnlyAround = GlobalScaleConfig::FollowPlayerOnlyAroundPlayer;
+        followRadius = GlobalScaleConfig::FollowPlayerRadius;
+        followFallback = GlobalScaleConfig::FollowPlayerOfflineFallback;
         dynEnable = GlobalScaleConfig::DynamicRankEnable;
         dynTrash = GlobalScaleConfig::DynamicRankPromoteNormalToElite;
         dynElite = GlobalScaleConfig::DynamicRankPromoteEliteToBoss;
@@ -2037,13 +2376,38 @@ bool global_scaling_commandscript::HandleScalingInfoCommand(ChatHandler* handler
         forceRankCount = GlobalScaleConfig::ForceCreatureRanks.size();
     }
 
+    uint32 activeFollowLevel = GlobalScaleConfig::FollowPlayerActiveLevel.load(std::memory_order_acquire);
+    std::string trackedName = GlobalScaleConfig::GetTrackedPlayerName();
+
     handler->PSendSysMessage("--- Global Scaling Module Info ---");
     handler->PSendSysMessage("Status: {} | Dungeons: {} | Raids: {} | Visual Portraits: {}",
         enable ? "ENABLED" : "DISABLED",
         dungeons ? "YES" : "NO",
         raids ? "YES" : "NO",
         visualUpdate ? "ON" : "OFF");
-    handler->PSendSysMessage("Base Levels -> OW: {} | Dungeon: {} | Raid: {}", owLvl, dunLvl, raidLvl);
+    handler->PSendSysMessage("Fixed Base Levels -> OW: {} | Dungeon: {} | Raid: {}", owLvl, dunLvl, raidLvl);
+
+    if (followEnable)
+    {
+        std::string activeStr = (activeFollowLevel > 0 && !trackedName.empty())
+            ? (trackedName + " (Lv " + std::to_string(activeFollowLevel) + ")")
+            : std::string("Offline -> ") + (followFallback ? "Fixed BaseLevel" : "Paused");
+        std::string scopeStr = followOnlyAround
+            ? ("Radius " + std::to_string(static_cast<uint32>(followRadius)) + " yd")
+            : "Global";
+
+        handler->PSendSysMessage("Follow Player -> ON | Active: {} | OW Mode: {} | OW: {} | Dun: {} | Raid: {}",
+            activeStr,
+            scopeStr,
+            followOW ? "YES" : "NO",
+            followDun ? "YES" : "NO",
+            followRaid ? "YES" : "NO");
+    }
+    else
+    {
+        handler->PSendSysMessage("Follow Player -> OFF (Using fixed BaseLevels)");
+    }
+
     handler->PSendSysMessage("Min Native Level Floor: {} | Instance Scaling Delay: {} ms | Forced Ranks: {}", minLvl, delay, forceRankCount);
     handler->PSendSysMessage("Elemental Armor-Bypass Mults -> Melee: {:.2f} | WeaponSpell: {:.2f}", elemMelee, elemWeaponSpell);
     handler->PSendSysMessage("Overworld Dynamic Rank -> Global: {} (Trash->Elite: {} | Elite->Boss: {}) | City NPCs: {} | Active Areas: {} | Dungeons: {} | Raids: {}",
@@ -2077,6 +2441,7 @@ bool global_scaling_commandscript::HandleScalingStatusCommand(ChatHandler* handl
     uint32 masterEntry = creature->GetEntry();
     GlobalScaleConfig::CreatureScaleContext ctx;
     bool isCustom = false;
+    bool followApplyHere = false;
     float elemMeleeMult = 1.0f;
     {
         std::shared_lock<std::shared_mutex> configLock(GlobalScaleConfig::ConfigRWLock);
@@ -2084,6 +2449,10 @@ bool global_scaling_commandscript::HandleScalingStatusCommand(ChatHandler* handl
         elemMeleeMult = GlobalScaleConfig::ElementalMeleeMult;
         isCustom = (GlobalScaleConfig::CustomCreatures.find(masterEntry) != GlobalScaleConfig::CustomCreatures.end()) ||
                    (GlobalScaleConfig::CustomCreatures.find(cInfo->Entry) != GlobalScaleConfig::CustomCreatures.end());
+        followApplyHere = GlobalScaleConfig::FollowPlayerEnable && (
+            (ctx.IsRaid && GlobalScaleConfig::FollowPlayerAffectRaids) ||
+            (ctx.IsDungeon && GlobalScaleConfig::FollowPlayerAffectDungeons) ||
+            (!ctx.IsDungeon && !ctx.IsRaid && GlobalScaleConfig::FollowPlayerAffectOverworld));
     }
 
     handler->PSendSysMessage("--- Target Scaling Status ---");
@@ -2093,6 +2462,13 @@ bool global_scaling_commandscript::HandleScalingStatusCommand(ChatHandler* handl
     std::string env = ctx.IsRaid ? "Raid" : (ctx.IsDungeon ? "Dungeon" : "Overworld");
     if (isCustom) env += " [CUSTOM MOB]";
     if (cInfo->dmgschool != SPELL_SCHOOL_NORMAL) env += " [ELEMENTAL MELEE]";
+    if (followApplyHere && !isCustom)
+    {
+        uint32 followLvl = GlobalScaleConfig::FollowPlayerActiveLevel.load(std::memory_order_acquire);
+        std::string followName = GlobalScaleConfig::GetTrackedPlayerName();
+        if (followLvl > 0 && !followName.empty())
+            env += " [FOLLOW: " + followName + " Lv " + std::to_string(followLvl) + "]";
+    }
 
     handler->PSendSysMessage("Environment: {} | Level: {} (Bonus: {}) | Exp: {}", env, creature->GetLevel(), ctx.Rank.LevelBonus, ctx.Expansion);
     handler->PSendSysMessage("Rank -> Native: {} | Effective: {} [{}]",
@@ -2122,19 +2498,16 @@ bool global_scaling_commandscript::HandleScalingUpdateCommand(ChatHandler* handl
     Map* map = player->FindMap();
     if (!map) return false;
 
-    sConfigMgr->Reload();
-    GlobalScaleConfig::Load(true);
-
     float dist = 150.0f;
     {
         std::shared_lock<std::shared_mutex> configLock(GlobalScaleConfig::ConfigRWLock);
-        dist = GlobalScaleConfig::UpdateDistance;
+        dist = std::max(GlobalScaleConfig::UpdateDistance, GlobalScaleConfig::FollowPlayerRadius);
     }
 
     float distance = (map->IsNonRaidDungeon() || map->IsRaid()) ? 5000.0f : dist;
     uint32 updatedCount = GlobalScaleConfig::RefreshCreaturesInRange(player, distance, true);
 
-    handler->PSendSysMessage("Reloaded config and instantly updated {} creatures.", updatedCount);
+    handler->PSendSysMessage("Instantly updated {} creatures.", updatedCount);
     return true;
 }
 
@@ -2212,6 +2585,142 @@ bool global_scaling_commandscript::HandleScalingSetRankCommand(ChatHandler* hand
     return true;
 }
 
+bool global_scaling_commandscript::HandleFollowCommand(ChatHandler* handler, Optional<std::string> targetArg)
+{
+    GlobalScaleConfig::EnsureConfigLoaded();
+    Player* caller = handler->GetSession() ? handler->GetSession()->GetPlayer() : nullptr;
+
+    // Show status when called with no args or "status"
+    if (!targetArg || ToLowerCopy(*targetArg) == "status")
+    {
+        bool followEnable, followOW, followDun, followRaid, followOnlyAround, followFallback;
+        float followRadius;
+        std::vector<std::string> configuredNames;
+        {
+            std::shared_lock<std::shared_mutex> configLock(GlobalScaleConfig::ConfigRWLock);
+            followEnable = GlobalScaleConfig::FollowPlayerEnable;
+            followOW = GlobalScaleConfig::FollowPlayerAffectOverworld;
+            followDun = GlobalScaleConfig::FollowPlayerAffectDungeons;
+            followRaid = GlobalScaleConfig::FollowPlayerAffectRaids;
+            followOnlyAround = GlobalScaleConfig::FollowPlayerOnlyAroundPlayer;
+            followRadius = GlobalScaleConfig::FollowPlayerRadius;
+            followFallback = GlobalScaleConfig::FollowPlayerOfflineFallback;
+            configuredNames = GlobalScaleConfig::FollowPlayerNamesRaw;
+        }
+
+        uint32 activeLvl = GlobalScaleConfig::FollowPlayerActiveLevel.load(std::memory_order_acquire);
+        std::string trackedName = GlobalScaleConfig::GetTrackedPlayerName();
+        bool isManual = GlobalScaleConfig::FollowPlayerManualOverride.load(std::memory_order_acquire);
+
+        std::string cfgNamesStr;
+        for (size_t i = 0; i < configuredNames.size(); ++i)
+        {
+            if (i > 0) cfgNamesStr += ", ";
+            cfgNamesStr += configuredNames[i];
+        }
+        if (cfgNamesStr.empty())
+            cfgNamesStr = "(None)";
+
+        handler->PSendSysMessage("--- Global Scaling Follow-Player Status ---");
+        handler->PSendSysMessage("Enabled: {} | Active Target: {} | Source: {}",
+            followEnable ? "YES" : "NO",
+            (activeLvl > 0 && !trackedName.empty()) ? (trackedName + " (Lv " + std::to_string(activeLvl) + ")") : "None (Offline)",
+            isManual ? "Manual (.gscaling follow)" : "Config");
+        handler->PSendSysMessage("Configured Names: {}", cfgNamesStr);
+        handler->PSendSysMessage("Scope -> Overworld: {} | Dungeons: {} | Raids: {} | OnlyAroundPlayer: {} ({:.0f} yd) | OfflineFallback: {}",
+            followOW ? "YES" : "NO",
+            followDun ? "YES" : "NO",
+            followRaid ? "YES" : "NO",
+            followOnlyAround ? "YES" : "NO",
+            followRadius,
+            followFallback ? "Fixed BaseLevel" : "Pause Scaling");
+        handler->PSendSysMessage("Usage: .gscaling follow <me|PlayerName|off|status>");
+        return true;
+    }
+
+    std::string rawArg = TrimCopy(*targetArg);
+    std::string lowerArg = ToLowerCopy(rawArg);
+
+    if (lowerArg == "off" || lowerArg == "0" || lowerArg == "disable" || lowerArg == "stop")
+    {
+        float refreshDist = 150.0f;
+        {
+            std::unique_lock<std::shared_mutex> configLock(GlobalScaleConfig::ConfigRWLock);
+            GlobalScaleConfig::FollowPlayerEnable = false;
+            refreshDist = std::max(GlobalScaleConfig::UpdateDistance, GlobalScaleConfig::FollowPlayerRadius);
+        }
+
+        GlobalScaleConfig::ClearTrackedPlayer(true);
+
+        uint32 updated = 0;
+        if (caller)
+        {
+            Map* map = caller->FindMap();
+            float dist = (map && (map->IsNonRaidDungeon() || map->IsRaid())) ? 5000.0f : refreshDist;
+            updated = GlobalScaleConfig::RefreshCreaturesInRange(caller, dist, false);
+        }
+
+        handler->PSendSysMessage("Follow-Player scaling is now OFF (reverted to fixed BaseLevels). Updated {} nearby creatures.", updated);
+        return true;
+    }
+
+    Player* targetPlayer = nullptr;
+    if (lowerArg == "me")
+    {
+        if (!caller)
+        {
+            handler->PSendSysMessage("'.gscaling follow me' must be run in-game by a player.");
+            return false;
+        }
+        targetPlayer = caller;
+    }
+    else
+    {
+        targetPlayer = ObjectAccessor::FindPlayerByName(rawArg, false);
+        if (!targetPlayer || !targetPlayer->IsInWorld())
+        {
+            handler->PSendSysMessage("Player '{}' is not online or not in world.", rawArg);
+            return false;
+        }
+    }
+
+    float refreshDist = 200.0f;
+    {
+        std::unique_lock<std::shared_mutex> configLock(GlobalScaleConfig::ConfigRWLock);
+        GlobalScaleConfig::FollowPlayerEnable = true;
+        refreshDist = std::max(GlobalScaleConfig::UpdateDistance, GlobalScaleConfig::FollowPlayerRadius);
+    }
+
+    GlobalScaleConfig::SetTrackedPlayer(targetPlayer, true);
+
+    uint32 updated = 0;
+    if (caller && caller->FindMap())
+    {
+        Map* callerMap = caller->FindMap();
+        float dist = (callerMap->IsNonRaidDungeon() || callerMap->IsRaid()) ? 5000.0f : refreshDist;
+        updated = GlobalScaleConfig::RefreshCreaturesInRange(caller, dist, false);
+    }
+
+    // If targeting another player on a different map, schedule the refresh safely on their own map thread
+    if (targetPlayer != caller && targetPlayer->FindMap() && (!caller || targetPlayer->FindMap() != caller->FindMap()))
+    {
+        targetPlayer->m_Events.AddEvent(new GlobalScalingBasicEvent(
+            [targetPlayer, refreshDist]()
+            {
+                if (!targetPlayer || !targetPlayer->IsInWorld()) return;
+                Map* tMap = targetPlayer->FindMap();
+                if (!tMap) return;
+                float dist = (tMap->IsNonRaidDungeon() || tMap->IsRaid()) ? 5000.0f : refreshDist;
+                GlobalScaleConfig::RefreshCreaturesInRange(targetPlayer, dist, false);
+            }
+        ), targetPlayer->m_Events.CalculateTime(200));
+    }
+
+    handler->PSendSysMessage("Global Scaling is now following {} (Level {}). Updated {} nearby creatures.",
+        targetPlayer->GetName(), targetPlayer->GetLevel(), updated);
+    return true;
+}
+
 bool global_scaling_commandscript::HandlePromoteTrashCommand(ChatHandler* handler, Optional<std::string> stateArg)
 {
     GlobalScaleConfig::EnsureConfigLoaded();
@@ -2246,6 +2755,8 @@ bool global_scaling_commandscript::HandlePromoteTrashCommand(ChatHandler* handle
 
         dist = GlobalScaleConfig::UpdateDistance;
     }
+
+    GlobalScaleConfig::ScalingRevision.fetch_add(1, std::memory_order_release);
 
     uint32 updated = 0;
     if (Player* player = handler->GetSession() ? handler->GetSession()->GetPlayer() : nullptr)
@@ -2291,6 +2802,8 @@ bool global_scaling_commandscript::HandlePromoteEliteCommand(ChatHandler* handle
         dist = GlobalScaleConfig::UpdateDistance;
     }
 
+    GlobalScaleConfig::ScalingRevision.fetch_add(1, std::memory_order_release);
+
     uint32 updated = 0;
     if (Player* player = handler->GetSession() ? handler->GetSession()->GetPlayer() : nullptr)
         updated = GlobalScaleConfig::RefreshCreaturesInRange(player, dist, true);
@@ -2331,6 +2844,8 @@ bool global_scaling_commandscript::HandlePromoteCityCommand(ChatHandler* handler
         for (GlobalScaleConfig::DynamicRankZone const& z : GlobalScaleConfig::DynamicRankZones)
             refreshDist = std::max(refreshDist, z.Radius);
     }
+
+    GlobalScaleConfig::ScalingRevision.fetch_add(1, std::memory_order_release);
 
     uint32 updated = 0;
     if (Player* player = handler->GetSession() ? handler->GetSession()->GetPlayer() : nullptr)
@@ -2427,6 +2942,8 @@ bool global_scaling_commandscript::HandlePromoteAreaCommand(ChatHandler* handler
         GlobalScaleConfig::DynamicRankZones.push_back(zone);
     }
 
+    GlobalScaleConfig::ScalingRevision.fetch_add(1, std::memory_order_release);
+
     uint32 updated = GlobalScaleConfig::RefreshCreaturesInRange(player, radius, true);
     handler->PSendSysMessage("Created Dynamic Overworld Zone (Map {}, Radius {:.0f} yd, Mode: {}). Updated {} creatures.",
         mapId, radius, modeLabel, updated);
@@ -2451,6 +2968,8 @@ bool global_scaling_commandscript::HandlePromoteClearCommand(ChatHandler* handle
         GlobalScaleConfig::DynamicRankPromoteNormalToElite = false;
         GlobalScaleConfig::DynamicRankPromoteEliteToBoss = false;
     }
+
+    GlobalScaleConfig::ScalingRevision.fetch_add(1, std::memory_order_release);
 
     uint32 updated = 0;
     if (Player* player = handler->GetSession() ? handler->GetSession()->GetPlayer() : nullptr)
@@ -2523,17 +3042,17 @@ void Global_Scaling_UnitScript::OnUnitEnterCombat(Unit* unit, Unit*)
     GlobalScaleConfig::EnsureConfigLoaded();
 
     uint64 guid = creature->GetGUID().GetRawValue();
+    uint64 currentRevision = GlobalScaleConfig::ScalingRevision.load(std::memory_order_acquire);
     bool isEnabled = true;
-    uint32 baseLvl = 80;
     {
         std::shared_lock<std::shared_mutex> configLock(GlobalScaleConfig::ConfigRWLock);
         isEnabled = GlobalScaleConfig::Enable;
-        baseLvl = GlobalScaleConfig::BaseLevel;
     }
 
     bool isScaled = false;
     bool entryChanged = false;
     bool statsReverted = false;
+    bool revisionChanged = false;
 
     {
         std::shared_lock<std::shared_mutex> lock(GlobalScaleConfig::CacheMutex);
@@ -2550,9 +3069,13 @@ void Global_Scaling_UnitScript::OnUnitEnterCombat(Unit* unit, Unit*)
                 {
                     entryChanged = true;
                 }
+                else if (baseStats.AppliedRevision != currentRevision)
+                {
+                    revisionChanged = true;
+                }
                 else if ((creature->GetMaxHealth() == baseStats.OriginalMaxHealth && baseStats.OriginalMaxHealth != baseStats.ScaledMaxHealth) ||
                          (creature->GetFloatValue(UNIT_FIELD_MINDAMAGE) <= baseStats.MinDmg * 1.05f && baseStats.ScaledMinDmg > baseStats.MinDmg * 1.1f) ||
-                         (!creature->IsTrigger() && creature->GetLevel() == baseStats.SpawnLevel && creature->GetLevel() < baseLvl))
+                         (!creature->IsTrigger() && creature->GetLevel() == baseStats.SpawnLevel && baseStats.SpawnLevel != baseStats.ScaledLevel))
                 {
                     statsReverted = true;
                 }
@@ -2574,9 +3097,7 @@ void Global_Scaling_UnitScript::OnUnitEnterCombat(Unit* unit, Unit*)
         isScaled = false;
     }
 
-    if (isEnabled && !isScaled) {
-        GlobalScaleConfig::ApplyScalingToCreature(creature, false);
-    } else if (!isEnabled && isScaled) {
+    if ((isEnabled && (!isScaled || revisionChanged)) || (!isEnabled && isScaled)) {
         GlobalScaleConfig::ApplyScalingToCreature(creature, false);
     } else if (isEnabled && isScaled) {
         GlobalScaleConfig::ApplyScalingToCreature(creature, true);
