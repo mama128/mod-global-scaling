@@ -100,9 +100,9 @@ GlobalScaling.ForceCreatureRanks = ""
 #
 
 GlobalScaling.Overworld.DynamicRank.Enable = 0
-GlobalScaling.Overworld.DynamicRank.AffectDungeons = 0
+GlobalScaling.Overworld.DynamicRank.AffectDungeons = 0	
 GlobalScaling.Overworld.DynamicRank.AffectRaids = 0
-GlobalScaling.Overworld.DynamicRank.AffectCityNPCs = 0
+GlobalScaling.Overworld.DynamicRank.AffectCityNPCs = 1
 GlobalScaling.Overworld.DynamicRank.PromoteNormalToElite = 0
 GlobalScaling.Overworld.DynamicRank.PromoteEliteToBoss = 0
 GlobalScaling.Overworld.DynamicRank.DefaultRadius = 150.0
@@ -283,6 +283,13 @@ GlobalScaling.ElementalWeaponSpellMult = 0.38
 # CUSTOM OVERRIDES & WORLD BOSSES
 # Calibrated to match ICC 25HM / Halion 25HM equivalent difficulty level.
 # Format: "EntryID BaseLvl HP Mana Dmg Spell Armor Res Gold Heal DoT"
+#
+# Note (Parallel-Phase / Multi-Realm Bosses):
+# Bosses with two parallel existences or realm versions use distinct Entry IDs
+# and must both be listed with matching multipliers (especially HP) to avoid
+# desynchronization — e.g., Halion Physical (39863) and Twilight Halion (40142)
+# (as well as Halion Controller 40146 if your core script relies on its max HP).
+#
 # Includes: Kazzak (18728), Doomwalker (17711), Azuregos (6109),
 # Dragons of Nightmare (14887, 14888, 14889, 14890), Emeriss/Taerar/etc (18338),
 # and Elemental Melee Bosses: Noxxion (13282), Lord Incendius (9017),
