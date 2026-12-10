@@ -340,6 +340,151 @@ namespace GlobalScaleConfig
     std::unordered_set<uint64> scaledCreatures;
     std::unordered_set<uint64> activePeriodicChecks;
     std::unordered_map<uint64, CachedBaseStats> creatureBaseStatsCache;
+	// Clean per-entry native stat reference (protected by CacheMutex)
+    std::unordered_map<uint32, CachedBaseStats> templateNativeStatsCache;
+
+    // Must be called ONLY while holding unique_lock<shared_mutex> on CacheMutex
+    CachedBaseStats BuildCleanBaseStats(Creature* creature, CreatureTemplate const* cInfo, CreatureTemplate const* queryTemplate, bool suspectDirty)
+    {
+        uint32 minNativeLvl = cInfo->minlevel > 0 ? cInfo->minlevel : 1;
+        uint32 maxNativeLvl = std::max<uint32>(minNativeLvl, cInfo->maxlevel);
+        uint32 liveLevel    = creature->GetLevel();
+        uint32 clampedLevel = std::clamp(liveLevel, minNativeLvl, maxNativeLvl);
+
+        CreatureBaseStats const* cStats = sObjectMgr->GetCreatureBaseStats(static_cast<uint8>(clampedLevel), cInfo->unit_class);
+        float dmgMod = std::max(0.01f, cInfo->DamageModifier);
+
+        uint32 expectedHP     = cStats ? cStats->GenerateHealth(cInfo) : 0;
+        float expectedBaseDmg = cStats ? cStats->GenerateBaseDamage(cInfo) : 0.0f;
+        uint32 liveHP         = creature->GetMaxHealth();
+        float liveMinDmg      = creature->GetFloatValue(UNIT_FIELD_MINDAMAGE);
+
+        float hpTolerance  = suspectDirty ? 1.05f : 1.35f;
+        float dmgTolerance = suspectDirty ? 1.15f : 2.20f;
+
+        bool levelLooksScaled = (liveLevel > maxNativeLvl);
+        bool hpLooksScaled    = (expectedHP > 0) && (liveHP > static_cast<uint32>(expectedHP * hpTolerance) + 50);
+        bool dmgLooksScaled   = (expectedBaseDmg > 0.0f) && (liveMinDmg > (expectedBaseDmg * dmgMod * dmgTolerance) + 50.0f);
+        bool isDirty          = levelLooksScaled || hpLooksScaled || dmgLooksScaled;
+
+        // If live stats appear already scaled, reuse a known clean snapshot for this Entry
+        if (isDirty)
+        {
+            auto itTpl = templateNativeStatsCache.find(cInfo->Entry);
+            if (itTpl != templateNativeStatsCache.end())
+            {
+                CachedBaseStats clean = itTpl->second;
+                clean.ScaledLevel = clean.SpawnLevel;
+                clean.AppliedBaseLevel = clean.SpawnLevel;
+                clean.HasCustomBaseLevel = false;
+                clean.AppliedRevision = 0;
+                clean.VisualRank = queryTemplate->rank;
+                clean.VisualTypeFlags = queryTemplate->type_flags;
+                clean.VisualRankOverridden = false;
+                return clean;
+            }
+        }
+
+        CachedBaseStats baseStats{};
+        baseStats.Entry = cInfo->Entry;
+        baseStats.NativeLevel = minNativeLvl;
+        baseStats.SpawnLevel = isDirty ? clampedLevel : liveLevel;
+        baseStats.ScaledLevel = baseStats.SpawnLevel;
+        baseStats.AppliedBaseLevel = baseStats.SpawnLevel;
+        baseStats.HasCustomBaseLevel = false;
+        baseStats.AppliedRevision = 0;
+
+        if (isDirty && cStats)
+        {
+            // Safe fallback: rebuild native baseline from CreatureBaseStats instead of live scaled fields
+            uint32 meleeAP  = cStats->AttackPower;
+            uint32 rangedAP = cStats->RangedAttackPower;
+            float baseAttSpeed   = static_cast<float>(creature->GetAttackTime(BASE_ATTACK)) / 1000.0f;
+            float offAttSpeed    = static_cast<float>(creature->GetAttackTime(OFF_ATTACK)) / 1000.0f;
+            float rangedAttSpeed = static_cast<float>(creature->GetAttackTime(RANGED_ATTACK)) / 1000.0f;
+
+            float minBase = std::max(1.0f, expectedBaseDmg);
+            float maxBase = std::max(2.0f, expectedBaseDmg * 1.5f);
+
+            baseStats.MeleeAP = meleeAP;
+            baseStats.RangedAP = rangedAP;
+            baseStats.MinDmg = (minBase + (static_cast<float>(meleeAP) / 14.0f) * baseAttSpeed) * dmgMod;
+            baseStats.MaxDmg = (maxBase + (static_cast<float>(meleeAP) / 14.0f) * baseAttSpeed) * dmgMod;
+            baseStats.MinOffHandDmg = (minBase * 0.5f + (static_cast<float>(meleeAP) / 14.0f) * offAttSpeed * 0.5f) * dmgMod;
+            baseStats.MaxOffHandDmg = (maxBase * 0.5f + (static_cast<float>(meleeAP) / 14.0f) * offAttSpeed * 0.5f) * dmgMod;
+            baseStats.MinRangedDmg = (minBase + (static_cast<float>(rangedAP) / 14.0f) * rangedAttSpeed) * dmgMod;
+            baseStats.MaxRangedDmg = (maxBase + (static_cast<float>(rangedAP) / 14.0f) * rangedAttSpeed) * dmgMod;
+
+            baseStats.OriginalMaxHealth = std::max<uint32>(1, expectedHP);
+            baseStats.ScaledMaxHealth = baseStats.OriginalMaxHealth;
+            baseStats.OriginalMaxMana = cStats->GenerateMana(cInfo);
+            baseStats.OriginalArmor = cStats->GenerateArmor(cInfo);
+
+            // Resolve native scale from CreatureModel (scale was moved to creature_template_model)
+            float nativeScale = 1.0f;
+            uint32 nativeDisplayId = creature->GetNativeDisplayId();
+            for (uint32 idx = 0; idx < 4; ++idx)
+            {
+                if (CreatureModel const* model = cInfo->GetModelByIdx(idx))
+                {
+                    if (model->CreatureDisplayID == nativeDisplayId && model->DisplayScale > 0.0f)
+                    {
+                        nativeScale = model->DisplayScale;
+                        break;
+                    }
+                    if (idx == 0 && model->DisplayScale > 0.0f)
+                        nativeScale = model->DisplayScale;
+                }
+            }
+            baseStats.OriginalScale = nativeScale;
+
+            // CreatureTemplate::resistance[1..6] maps to Holy..Arcane in AzerothCore
+            for (int i = 0; i < 6; ++i)
+                baseStats.OriginalResistances[i] = static_cast<uint32>(std::max<int32>(0, cInfo->resistance[i + 1]));
+        }
+        else
+        {
+            baseStats.MinDmg = liveMinDmg;
+            baseStats.MaxDmg = creature->GetFloatValue(UNIT_FIELD_MAXDAMAGE);
+            baseStats.MinOffHandDmg = creature->GetFloatValue(UNIT_FIELD_MINOFFHANDDAMAGE);
+            baseStats.MaxOffHandDmg = creature->GetFloatValue(UNIT_FIELD_MAXOFFHANDDAMAGE);
+            baseStats.MinRangedDmg = creature->GetFloatValue(UNIT_FIELD_MINRANGEDDAMAGE);
+            baseStats.MaxRangedDmg = creature->GetFloatValue(UNIT_FIELD_MAXRANGEDDAMAGE);
+            baseStats.MeleeAP = creature->GetUInt32Value(UNIT_FIELD_ATTACK_POWER);
+            baseStats.RangedAP = creature->GetUInt32Value(UNIT_FIELD_RANGED_ATTACK_POWER);
+
+            baseStats.OriginalMaxHealth = liveHP;
+            baseStats.ScaledMaxHealth = liveHP;
+            baseStats.OriginalMaxMana = creature->GetMaxPower(POWER_MANA);
+            baseStats.OriginalArmor = creature->GetArmor();
+            baseStats.OriginalScale = creature->GetFloatValue(OBJECT_FIELD_SCALE_X);
+
+            for (int i = 0; i < 6; ++i)
+                baseStats.OriginalResistances[i] = creature->GetUInt32Value(UNIT_FIELD_RESISTANCES + 1 + i);
+        }
+
+        baseStats.ScaledMinDmg = baseStats.MinDmg;
+        baseStats.OriginalStats[0] = creature->GetUInt32Value(UNIT_FIELD_STAT0);
+        baseStats.OriginalStats[1] = creature->GetUInt32Value(UNIT_FIELD_STAT1);
+
+        baseStats.IntrinsicDmgScale = 1.0f;
+        baseStats.IntrinsicSpellScale = 1.0f;
+        baseStats.IntrinsicDoTScale = 1.0f;
+        baseStats.IntrinsicHealScale = 1.0f;
+
+        baseStats.VisualRank = queryTemplate->rank;
+        baseStats.VisualTypeFlags = queryTemplate->type_flags;
+        baseStats.VisualRankOverridden = false;
+
+        if (!isDirty && templateNativeStatsCache.find(cInfo->Entry) == templateNativeStatsCache.end())
+        {
+            if (templateNativeStatsCache.size() > 20000)
+                templateNativeStatsCache.clear();
+            templateNativeStatsCache[cInfo->Entry] = baseStats;
+        }
+
+        return baseStats;
+    }
 
     void SchedulePeriodicCheck(Creature* creature);
     bool ApplyScalingToCreature(Creature* creature, bool damageOnly = false, bool forceVisualSync = false);
@@ -1627,14 +1772,22 @@ namespace GlobalScaleConfig
                 if (baseStats.OriginalMaxMana > 0)
                     creature->SetPower(POWER_MANA, static_cast<uint32>(baseStats.OriginalMaxMana * (initialManaPct / 100.0f)));
 
-                float dmgMod = std::max(0.01f, cInfo->DamageModifier);
+                // Subtract AP contribution before restoring base weapon damage to avoid double-counting on core recalc
+                float dmgMod         = std::max(0.01f, cInfo->DamageModifier);
+                float baseAttSpeed   = static_cast<float>(creature->GetAttackTime(BASE_ATTACK)) / 1000.0f;
+                float offAttSpeed    = static_cast<float>(creature->GetAttackTime(OFF_ATTACK)) / 1000.0f;
+                float rangedAttSpeed = static_cast<float>(creature->GetAttackTime(RANGED_ATTACK)) / 1000.0f;
 
-                creature->SetBaseWeaponDamage(BASE_ATTACK, MINDAMAGE, std::max(1.0f, baseStats.MinDmg / dmgMod));
-                creature->SetBaseWeaponDamage(BASE_ATTACK, MAXDAMAGE, std::max(2.0f, baseStats.MaxDmg / dmgMod));
-                creature->SetBaseWeaponDamage(OFF_ATTACK, MINDAMAGE, std::max(1.0f, baseStats.MinOffHandDmg / dmgMod));
-                creature->SetBaseWeaponDamage(OFF_ATTACK, MAXDAMAGE, std::max(2.0f, baseStats.MaxOffHandDmg / dmgMod));
-                creature->SetBaseWeaponDamage(RANGED_ATTACK, MINDAMAGE, std::max(1.0f, baseStats.MinRangedDmg / dmgMod));
-                creature->SetBaseWeaponDamage(RANGED_ATTACK, MAXDAMAGE, std::max(2.0f, baseStats.MaxRangedDmg / dmgMod));
+                float meleeAPBonus   = (static_cast<float>(baseStats.MeleeAP) / 14.0f) * baseAttSpeed;
+                float offAPBonus     = (static_cast<float>(baseStats.MeleeAP) / 14.0f) * offAttSpeed * 0.5f;
+                float rangedAPBonus  = (static_cast<float>(baseStats.RangedAP) / 14.0f) * rangedAttSpeed;
+
+                creature->SetBaseWeaponDamage(BASE_ATTACK, MINDAMAGE, std::max(1.0f, (baseStats.MinDmg / dmgMod) - meleeAPBonus));
+                creature->SetBaseWeaponDamage(BASE_ATTACK, MAXDAMAGE, std::max(2.0f, (baseStats.MaxDmg / dmgMod) - meleeAPBonus));
+                creature->SetBaseWeaponDamage(OFF_ATTACK, MINDAMAGE, std::max(1.0f, (baseStats.MinOffHandDmg / dmgMod) - offAPBonus));
+                creature->SetBaseWeaponDamage(OFF_ATTACK, MAXDAMAGE, std::max(2.0f, (baseStats.MaxOffHandDmg / dmgMod) - offAPBonus));
+                creature->SetBaseWeaponDamage(RANGED_ATTACK, MINDAMAGE, std::max(1.0f, (baseStats.MinRangedDmg / dmgMod) - rangedAPBonus));
+                creature->SetBaseWeaponDamage(RANGED_ATTACK, MAXDAMAGE, std::max(2.0f, (baseStats.MaxRangedDmg / dmgMod) - rangedAPBonus));
 
                 creature->SetFloatValue(UNIT_FIELD_MINDAMAGE, baseStats.MinDmg);
                 creature->SetFloatValue(UNIT_FIELD_MAXDAMAGE, baseStats.MaxDmg);
@@ -1693,50 +1846,10 @@ namespace GlobalScaleConfig
             }
             else
             {
+                // Flag as suspectDirty when re-caching after an entry morph or prior scaling pass
+                bool suspectDirty = (it != creatureBaseStatsCache.end()) || (scaledCreatures.count(creatureGuid) > 0);
                 alreadyScaled = false;
-                baseStats.Entry = cInfo->Entry;
-
-                uint32 tMinLvl = cInfo->minlevel > 0 ? cInfo->minlevel : 1;
-                baseStats.NativeLevel = tMinLvl;
-                baseStats.SpawnLevel = creature->GetLevel();
-                baseStats.ScaledLevel = baseStats.SpawnLevel;
-                baseStats.AppliedBaseLevel = baseStats.SpawnLevel;
-                baseStats.HasCustomBaseLevel = false;
-                baseStats.AppliedRevision = 0;
-
-                baseStats.MinDmg = creature->GetFloatValue(UNIT_FIELD_MINDAMAGE);
-                baseStats.MaxDmg = creature->GetFloatValue(UNIT_FIELD_MAXDAMAGE);
-                baseStats.MinOffHandDmg = creature->GetFloatValue(UNIT_FIELD_MINOFFHANDDAMAGE);
-                baseStats.MaxOffHandDmg = creature->GetFloatValue(UNIT_FIELD_MAXOFFHANDDAMAGE);
-                baseStats.MinRangedDmg = creature->GetFloatValue(UNIT_FIELD_MINRANGEDDAMAGE);
-                baseStats.MaxRangedDmg = creature->GetFloatValue(UNIT_FIELD_MAXRANGEDDAMAGE);
-                baseStats.MeleeAP = creature->GetUInt32Value(UNIT_FIELD_ATTACK_POWER);
-                baseStats.RangedAP = creature->GetUInt32Value(UNIT_FIELD_RANGED_ATTACK_POWER);
-
-                baseStats.OriginalMaxHealth = creature->GetMaxHealth();
-                baseStats.ScaledMaxHealth = creature->GetMaxHealth();
-                baseStats.OriginalMaxMana = creature->GetMaxPower(POWER_MANA);
-
-                baseStats.ScaledMinDmg = baseStats.MinDmg;
-                baseStats.OriginalArmor = creature->GetArmor();
-
-                for (int i = 0; i < 6; ++i)
-                    baseStats.OriginalResistances[i] = creature->GetUInt32Value(UNIT_FIELD_RESISTANCES + 1 + i);
-
-                baseStats.OriginalStats[0] = creature->GetUInt32Value(UNIT_FIELD_STAT0);
-                baseStats.OriginalStats[1] = creature->GetUInt32Value(UNIT_FIELD_STAT1);
-
-                baseStats.OriginalScale = creature->GetFloatValue(OBJECT_FIELD_SCALE_X);
-
-                baseStats.IntrinsicDmgScale = 1.0f;
-                baseStats.IntrinsicSpellScale = 1.0f;
-                baseStats.IntrinsicDoTScale = 1.0f;
-                baseStats.IntrinsicHealScale = 1.0f;
-
-                baseStats.VisualRank = queryTemplate->rank;
-                baseStats.VisualTypeFlags = queryTemplate->type_flags;
-                baseStats.VisualRankOverridden = false;
-
+                baseStats = BuildCleanBaseStats(creature, cInfo, queryTemplate, suspectDirty);
                 creatureBaseStatsCache[creatureGuid] = baseStats;
                 scaledCreatures.insert(creatureGuid);
             }
@@ -1757,10 +1870,13 @@ namespace GlobalScaleConfig
         float dmgNativeLevel = static_cast<float>(baseStats.NativeLevel);
         float spellNativeLevel = static_cast<float>(baseStats.NativeLevel);
 
+        // Align all native level baselines for summons spawned at their scaled summoner's level
         if (isSummon)
         {
-            uint32 hpBaseline = currentSpawnLevel > baseStats.NativeLevel ? currentSpawnLevel : baseStats.NativeLevel;
-            hpNativeLevel = static_cast<float>(hpBaseline);
+            uint32 baseline = std::max(currentSpawnLevel, baseStats.NativeLevel);
+            hpNativeLevel = static_cast<float>(baseline);
+            dmgNativeLevel = static_cast<float>(baseline);
+            spellNativeLevel = static_cast<float>(baseline);
         }
 
         if (hpNativeLevel < minNativeLevel)
@@ -1827,12 +1943,6 @@ namespace GlobalScaleConfig
         float intrinsicManaScale  = std::pow(hpLevelRatio, ctx.Exponents.Mana) * catchUpMod;
         float intrinsicDmgScale   = std::pow(dmgLevelRatio, ctx.Exponents.Damage) * catchUpMod;
         float intrinsicArmorScale = std::pow(hpLevelRatio, ctx.Exponents.Armor);
-
-        if (isSummon && currentSpawnLevel > baseStats.NativeLevel)
-        {
-            float coreLinearFactor = std::max<float>(1.0f, static_cast<float>(currentSpawnLevel) / std::max<float>(1.0f, static_cast<float>(baseStats.NativeLevel)));
-            intrinsicDmgScale = std::max<float>(1.0f, intrinsicDmgScale / coreLinearFactor);
-        }
 
         float intrinsicSpellScale = std::pow(spellLevelRatio, ctx.Exponents.Spell) * catchUpMod;
         float intrinsicDoTScale   = std::pow(spellLevelRatio, ctx.Exponents.DoT) * catchUpMod;
@@ -2149,7 +2259,6 @@ namespace GlobalScaleConfig
                     {
                         std::unique_lock<std::shared_mutex> lock(CacheMutex);
                         scaledCreatures.erase(guid);
-                        creatureBaseStatsCache.erase(guid);
                         isScaled = false;
                     }
                     else if (statsReverted)
@@ -2274,54 +2383,11 @@ void Global_Scaling_CreatureScript::OnCreatureAddWorld(Creature* creature)
         if (GlobalScaleConfig::scaledCreatures.count(guid) == 0 &&
             GlobalScaleConfig::creatureBaseStatsCache.find(guid) == GlobalScaleConfig::creatureBaseStatsCache.end())
         {
-            CreatureTemplate const* cInfo = creature->GetCreatureTemplate();
-            if (cInfo)
+            if (CreatureTemplate const* cInfo = creature->GetCreatureTemplate())
             {
-                GlobalScaleConfig::CachedBaseStats baseStats;
-                baseStats.Entry = cInfo->Entry;
-
-                uint32 tMinLvl = cInfo->minlevel > 0 ? cInfo->minlevel : 1;
-                baseStats.NativeLevel = tMinLvl;
-                baseStats.SpawnLevel = creature->GetLevel();
-                baseStats.ScaledLevel = baseStats.SpawnLevel;
-                baseStats.AppliedBaseLevel = baseStats.SpawnLevel;
-                baseStats.HasCustomBaseLevel = false;
-                baseStats.AppliedRevision = 0;
-
-                baseStats.MinDmg = creature->GetFloatValue(UNIT_FIELD_MINDAMAGE);
-                baseStats.MaxDmg = creature->GetFloatValue(UNIT_FIELD_MAXDAMAGE);
-                baseStats.MinOffHandDmg = creature->GetFloatValue(UNIT_FIELD_MINOFFHANDDAMAGE);
-                baseStats.MaxOffHandDmg = creature->GetFloatValue(UNIT_FIELD_MAXOFFHANDDAMAGE);
-                baseStats.MinRangedDmg = creature->GetFloatValue(UNIT_FIELD_MINRANGEDDAMAGE);
-                baseStats.MaxRangedDmg = creature->GetFloatValue(UNIT_FIELD_MAXRANGEDDAMAGE);
-                baseStats.MeleeAP = creature->GetUInt32Value(UNIT_FIELD_ATTACK_POWER);
-                baseStats.RangedAP = creature->GetUInt32Value(UNIT_FIELD_RANGED_ATTACK_POWER);
-
-                baseStats.OriginalMaxHealth = creature->GetMaxHealth();
-                baseStats.ScaledMaxHealth = creature->GetMaxHealth();
-                baseStats.OriginalMaxMana = creature->GetMaxPower(POWER_MANA);
-
-                baseStats.ScaledMinDmg = baseStats.MinDmg;
-                baseStats.OriginalArmor = creature->GetArmor();
-
-                for (int i = 0; i < 6; ++i)
-                    baseStats.OriginalResistances[i] = creature->GetUInt32Value(UNIT_FIELD_RESISTANCES + 1 + i);
-
-                baseStats.OriginalStats[0] = creature->GetUInt32Value(UNIT_FIELD_STAT0);
-                baseStats.OriginalStats[1] = creature->GetUInt32Value(UNIT_FIELD_STAT1);
-
-                baseStats.OriginalScale = creature->GetFloatValue(OBJECT_FIELD_SCALE_X);
-
-                baseStats.IntrinsicDmgScale = 1.0f;
-                baseStats.IntrinsicSpellScale = 1.0f;
-                baseStats.IntrinsicDoTScale = 1.0f;
-                baseStats.IntrinsicHealScale = 1.0f;
-
-                baseStats.VisualRank = cInfo->rank;
-                baseStats.VisualTypeFlags = cInfo->type_flags;
-                baseStats.VisualRankOverridden = false;
-
-                GlobalScaleConfig::creatureBaseStatsCache[guid] = baseStats;
+                CreatureTemplate const* qTpl = sObjectMgr->GetCreatureTemplate(creature->GetEntry());
+                GlobalScaleConfig::creatureBaseStatsCache[guid] =
+                    GlobalScaleConfig::BuildCleanBaseStats(creature, cInfo, qTpl ? qTpl : cInfo, false);
             }
         }
     }
@@ -3477,7 +3543,6 @@ void Global_Scaling_UnitScript::OnUnitEnterCombat(Unit* unit, Unit*)
     {
         std::unique_lock<std::shared_mutex> lock(GlobalScaleConfig::CacheMutex);
         GlobalScaleConfig::scaledCreatures.erase(guid);
-        GlobalScaleConfig::creatureBaseStatsCache.erase(guid);
         isScaled = false;
     }
     else if (statsReverted)
