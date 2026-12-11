@@ -79,7 +79,7 @@ Open-world creatures are scaled globally (or per expansion/continent) by their s
 - **`RareElite`** (`rank == 2`) — Rare elite spawns
 - **`Boss`** (`rank == 3`) — Outdoor raid/world bosses (Skull)
 - **`Rare`** (`rank == 4`) — Standard rare spawns
-- **`Trigger`** (`rank == 5` / `IsTrigger`) — Environmental hazards, traps & invisible casters ( Only Gm can see them )
+- **`Trigger`** (`rank == 5` / `IsTrigger`) — Environmental hazards, traps & invisible casters ( Only GM can see them )
 
 #### Dungeons & Raids (Per-Instance & Per-Difficulty)
 Every single dungeon and raid map ID in Vanilla, TBC, and WotLK is pre-configured in `mod_global_scaling.conf.dist` with 5 distinct rank tiers per difficulty (`0` = Normal / 10M, `1` = Heroic / 25M / 40M, `2` = 10M Heroic, `3` = 25M Heroic):
@@ -87,7 +87,7 @@ Every single dungeon and raid map ID in Vanilla, TBC, and WotLK is pre-configure
 - **`Commander`** (`rank == 1`) — Standard dungeon/raid elites & Most elite adds
 - **`BossNonSkull`** (`rank == 2`, or dungeon boss / `ForceBossCreatures`) — Dungeon bosses, rare-elite bosses & Some elite adds
 - **`BossSkull`** (`rank == 3`) — Raid bosses & Some Skull elite adds
-- **`Trigger`** (`rank == 5` / `IsTrigger`) — Environmental hazards, traps & invisible casters ( Only Gm can see them )
+- **`Trigger`** (`rank == 5` / `IsTrigger`) — Environmental hazards, traps & invisible casters ( Only GM can see them )
   
 ### 5. Custom Overrides (Creatures, Spells, and Visual Model Size)
 Fine-tune specific encounters without recompiling:
@@ -125,15 +125,15 @@ Turn any Overworld area into a high-stakes dungeon or raid dynamically via confi
 By default, `mod-global-scaling` scales enemies to fixed target levels (`GlobalScaling.BaseLevel`, `Dungeon.BaseLevel`, and `Raid.BaseLevel`). If you want enemies to dynamically match your level as you progress, the module provides **two complementary tracking modes** designed to stay safe on solo and Playerbot servers:
 
 1. **`FollowPlayer` (Overworld & Solo Named Tracking):** Tracks **one single named character** via lightweight login, logout, and level-up hooks. Prevents conflicting zone rescans from other players or roaming Playerbots.
-2. **`FollowInstanceLeader` (Dungeons & Raids — Per-Instance Leader Tracking):** Tracks the **group/raid leader's level** inside each isolated dungeon or raid `InstanceId` (or your own level if running solo)—no character name list required.
+2. **`FollowInstanceLeader` (Dungeons & Raids — Per-Instance Leader Tracking):** Tracks the **group/raid leader's level** inside each isolated dungeon or raid `InstanceId` (or your own level if running solo) no character name list required.
 
 ---
 
 ### 1. Follow Named Player (`FollowPlayer`)
-- **Automatic Override:** While a listed character is online, their current level overrides `GlobalScaling.BaseLevel` (and instance base levels if enabled). You do not need to set `BaseLevel = 0`—fixed levels remain ready as a fallback. *(Entries in `CustomCreatures` with `BaseLevel > 0` always keep their custom level.)*
+- **Automatic Override:** While a listed character is online, their current level overrides `GlobalScaling.BaseLevel` (and instance base levels if enabled). You do not need to set `BaseLevel = 0` fixed levels remain ready as a fallback. *(Entries in `CustomCreatures` with `BaseLevel > 0` always keep their custom level.)*
 - **Multi-Alt Handoff:** List multiple character names in `GlobalScaling.FollowPlayer.Names` (e.g., `"Arthas, Thrall"`). The first listed character to log in becomes the active reference; on logout, tracking hands off to another listed character if online.
 - **Playerbot-Safe Proximity Mode (`OnlyAroundPlayer = 1`):** In the Overworld, scaling only applies to creatures on the same map within `Radius` yards of the tracked player, keeping roaming low-level Playerbots safe in distant zones.
-- **Clean Revert on Exit or Respawn:** Once the tracked player moves past `Radius + 50 yd` (out of combat) or logs out with `OfflineFallback = 0`, scaled mobs—including mobs that respawn in place—revert cleanly to their cached native level, stats, size, and portrait frame.
+- **Clean Revert on Exit or Respawn:** Once the tracked player moves past `Radius + 50 yd` (out of combat) or logs out with `OfflineFallback = 0`, scaled mobs including mobs that respawn in place revert cleanly to their cached native level, stats, size, and portrait frame.
 
 | Option | Default | Description |
 | :--- | :--- | :--- |
@@ -160,17 +160,6 @@ By default, `mod-global-scaling` scales enemies to fixed target levels (`GlobalS
 | `GlobalScaling.FollowInstanceLeader.AffectRaids` | `1` | Apply the raid leader's level inside Raid instances. |
 | `GlobalScaling.FollowInstanceLeader.PriorityOverNamed` | `1` | When both modes apply to an instance: `1` = Instance leader takes priority over `FollowPlayer.Names`; `0` = Online named player takes priority first. |
 
-> **Tip for Leveling:** The default stat multipliers in `mod_global_scaling.conf.dist` are calibrated for Level 80 Tier 10 / ICC 25HM gear. If you use `FollowPlayer` or `FollowInstanceLeader` while leveling in green/blue gear, consider lowering your Overworld and Instance multipliers to match your preferred difficulty.
-
----
-
-### Upward-Only Scaling & Clean Revert Safeguard (No Level Downgrading)
-
-By design, `mod-global-scaling` **only scales creatures upward or cleanly reverts them to their cached native stats**—it never downgrades a creature below its native `SpawnLevel`.
-
-- **Higher-level content stays dangerous:** A Level 25 tracked player or group leader entering a Level 50 zone or dungeon faces native Level 50 enemies rather than downgraded Level 25 ones.
-- **Lowering between two scaled levels works safely:** If a native Level 10 mob was scaled to Level 80 and you switch to `.gscaling follow me` on a Level 25 character, it cleanly recalculates from its cached native Level 10 baseline up to Level 25 (never below Level 10).
-- **Why downgrading is intentionally excluded:** WotLK 3.3.5a's exponential stat curves, flat DBC spell `BasePoints`, aggro radii, and scripted high-level boss mechanics do not scale symmetrically in reverse. Forcing high-level creatures below their native level risks broken stat caches, stuck base stats after disabling the module, and erratic spell damage—a dedicated `creature_classlevelstats`-based module is better suited for Chromie-Time-style downscaling.
 
 > **Tip for Leveling:** The default stat multipliers in `mod_global_scaling.conf.dist` are calibrated for Level 80 Tier 10 / ICC 25HM gear. If you use `FollowPlayer` while leveling in green/blue gear, consider lowering your Overworld and Instance multipliers to match your preferred difficulty.
 
@@ -178,11 +167,11 @@ By design, `mod-global-scaling` **only scales creatures upward or cleanly revert
 
 ### Upward-Only Scaling & Clean Revert Safeguard (No Level Downgrading)
 
-By design, `mod-global-scaling` **only scales creatures upward or cleanly reverts them to their cached native stats**—it never downgrades a creature below its native `SpawnLevel`.
+By design, `mod-global-scaling` **only scales creatures upward or cleanly reverts them to their cached native stats** it never downgrades a creature below its native `SpawnLevel`.
 
 - **Higher-level zones stay dangerous:** If your tracked character is Level 25 and enters a Level 50 zone, those enemies remain Level 50 rather than scaling down to 25.
 - **Re-scaling downward between two scaled levels works safely:** If a native Level 10 mob was previously scaled to Level 80 and you switch to `.gscaling follow me` on a Level 25 character, it cleanly recalculates from its cached native Level 10 baseline up to Level 25 (never below Level 10).
-- **Why downgrading is intentionally excluded:** WotLK 3.3.5a's exponential stat curves, flat DBC spell `BasePoints`, aggro radii, and scripted high-level boss mechanics are not symmetrical in reverse. Forcing high-level creatures below their native level introduces broken stat caches, stuck base stats after disabling the module, and erratic spell damage—a dedicated `creature_classlevelstats`-based module is better suited for Chromie-Time-style downscaling.
+- **Why downgrading is intentionally excluded:** WotLK 3.3.5a's exponential stat curves, flat DBC spell `BasePoints`, aggro radius, and scripted high-level boss mechanics are not symmetrical in reverse. Forcing high-level creatures below their native level introduces broken stat caches, stuck base stats after disabling the module, and erratic spell damage a dedicated `creature_classlevelstats`-based module is better suited for Chromie-Time-style downscaling.
  
 ---
 
