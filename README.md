@@ -146,6 +146,8 @@ By default, `mod-global-scaling` scales enemies to fixed target levels (`GlobalS
 | `GlobalScaling.FollowPlayer.Radius` | `200.0` | Scaling radius in yards (clamped `20`–`1000`) when `OnlyAroundPlayer = 1` (includes a `+50 yd` out-of-combat revert buffer). |
 | `GlobalScaling.FollowPlayer.OfflineFallback` | `1` | Behavior when no listed player is online: `1` = fall back to fixed `BaseLevel`, `0` = pause scaling and revert mobs to native stats. |
 
+> **Tip for Leveling:** The default stat multipliers in `mod_global_scaling.conf.dist` are calibrated for Level 80 Tier 10 / ICC 25HM gear. If you use `FollowPlayer` while leveling in green/blue gear, consider lowering your Overworld and Instance multipliers to match your preferred difficulty.
+> 
 ---
 
 ### 2. Follow Instance Leader (`FollowInstanceLeader`)
@@ -160,8 +162,6 @@ By default, `mod-global-scaling` scales enemies to fixed target levels (`GlobalS
 | `GlobalScaling.FollowInstanceLeader.AffectRaids` | `1` | Apply the raid leader's level inside Raid instances. |
 | `GlobalScaling.FollowInstanceLeader.PriorityOverNamed` | `1` | When both modes apply to an instance: `1` = Instance leader takes priority over `FollowPlayer.Names`; `0` = Online named player takes priority first. |
 
-
-> **Tip for Leveling:** The default stat multipliers in `mod_global_scaling.conf.dist` are calibrated for Level 80 Tier 10 / ICC 25HM gear. If you use `FollowPlayer` while leveling in green/blue gear, consider lowering your Overworld and Instance multipliers to match your preferred difficulty.
 
 ---
 
