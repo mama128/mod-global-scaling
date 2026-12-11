@@ -1300,6 +1300,8 @@ GlobalScaling.Instance.109.0.Rank.Trigger.Heal = 1.0
 GlobalScaling.Instance.109.0.Rank.Trigger.DoT = 1.0
 
 # --- Map 230: Blackrock Depths (Normal - Diff 0) ---
+# Note: Summon Spawn of Bael'Gar (Spell 13895) doesn't double-dip; it's a one-shot nuke
+# that must be dodged/avoided rather than tanked through.
 GlobalScaling.Instance.230.0.Rank.Trash.LevelBonus = 0
 GlobalScaling.Instance.230.0.Rank.Trash.HP = 7.0
 GlobalScaling.Instance.230.0.Rank.Trash.Mana = 3.0
