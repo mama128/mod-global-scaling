@@ -31,6 +31,11 @@
 #include "WorldPacket.h"
 #include "WorldSession.h"
 #include "Log.h"
+#include "World.h"
+#include "QuestDef.h"
+#include "GossipDef.h"
+#include <cstring>
+#include "LootMgr.h"
 
 using namespace Acore::ChatCommands;
 
@@ -213,6 +218,19 @@ namespace GlobalScaleConfig
     bool FollowInstanceLeaderAffectRaids = true;
     bool FollowInstanceLeaderPriorityOverNamed = true;
 
+    // Quest XP & Max-Level Gold Scaling (QuestXP.dbc)
+    bool QuestXPEnable = false;
+    float QuestXPMult = 1.0f;
+    bool QuestXPAffectMaxLevel = true;
+    float QuestXPMaxLevelGoldMult = 1.0f;
+    bool QuestXPVisualLevelEnable = true;
+
+    // Creature Loot Money Scaling (DB median BaseGold table, CreatureBaseStats-style)
+    bool GoldEnable = true;
+    float GoldMaxRatio = 20.0f;
+    float BaseGoldTable[3][84] = {};
+    std::atomic<bool> isBaseGoldBuilt(false);
+
     // Dynamic Overworld Rank Promotion & Visual Portrait settings
     bool VisualRankUpdateEnable = true;
     bool DynamicRankEnable = false;
@@ -309,6 +327,8 @@ namespace GlobalScaleConfig
         float IntrinsicSpellScale;
         float IntrinsicDoTScale;
         float IntrinsicHealScale;
+        float EffectiveGoldMult;
+        bool LootGoldScaled;
         uint32 VisualRank;
         uint32 VisualTypeFlags;
         bool VisualRankOverridden;
@@ -368,6 +388,8 @@ namespace GlobalScaleConfig
                 clean.AppliedBaseLevel = clean.SpawnLevel;
                 clean.HasCustomBaseLevel = false;
                 clean.AppliedRevision = 0;
+                clean.EffectiveGoldMult = 1.0f;
+                clean.LootGoldScaled = false;
                 clean.VisualRank = queryTemplate->rank;
                 clean.VisualTypeFlags = queryTemplate->type_flags;
                 clean.VisualRankOverridden = false;
@@ -461,6 +483,8 @@ namespace GlobalScaleConfig
         baseStats.IntrinsicSpellScale = 1.0f;
         baseStats.IntrinsicDoTScale = 1.0f;
         baseStats.IntrinsicHealScale = 1.0f;
+        baseStats.EffectiveGoldMult = 1.0f;
+        baseStats.LootGoldScaled = false;
 
         baseStats.VisualRank = queryTemplate->rank;
         baseStats.VisualTypeFlags = queryTemplate->type_flags;
@@ -606,6 +630,188 @@ namespace GlobalScaleConfig
         ratios.Heal  = std::pow(spellBaseRatio, spellExps.Heal);
 
         return ratios;
+    }
+
+    // Builds an in-memory BaseGold[expansion][level] median curve from loaded creature_template rows
+    // (normal rank == 0 creatures that natively drop money). Zero SQL queries required.
+    void BuildBaseGoldTable()
+    {
+        std::vector<float> buckets[3][84];
+
+        if (CreatureTemplateContainer const* templates = sObjectMgr->GetCreatureTemplates())
+        {
+            for (auto const& pair : *templates)
+            {
+                CreatureTemplate const& cInfo = pair.second;
+                if (cInfo.rank != 0 || cInfo.mingold == 0 || cInfo.maxgold < cInfo.mingold)
+                    continue;
+
+                uint32 exp = std::min<uint32>(cInfo.expansion, 2u);
+                uint32 minLvl = cInfo.minlevel > 0 ? cInfo.minlevel : 1u;
+                uint32 maxLvl = std::max<uint32>(minLvl, cInfo.maxlevel);
+                uint32 avgLvl = std::clamp<uint32>((minLvl + maxLvl) / 2u, 1u, 83u);
+
+                float avgCopper = 0.5f * (static_cast<float>(cInfo.mingold) + static_cast<float>(cInfo.maxgold));
+                buckets[exp][avgLvl].push_back(avgCopper);
+            }
+        }
+
+        for (uint32 exp = 0; exp < 3; ++exp)
+        {
+            BaseGoldTable[exp][0] = 0.0f;
+            for (uint32 lvl = 1; lvl <= 83; ++lvl)
+            {
+                auto& vec = buckets[exp][lvl];
+                if (vec.empty())
+                {
+                    BaseGoldTable[exp][lvl] = 0.0f;
+                    continue;
+                }
+
+                size_t mid = vec.size() / 2;
+                std::nth_element(vec.begin(), vec.begin() + mid, vec.end());
+                float median = vec[mid];
+                if ((vec.size() % 2) == 0)
+                {
+                    auto maxLower = std::max_element(vec.begin(), vec.begin() + mid);
+                    median = 0.5f * (median + *maxLower);
+                }
+                BaseGoldTable[exp][lvl] = std::max(1.0f, median);
+            }
+
+            // Fill empty levels via linear interpolation between nearest populated levels
+            for (uint32 lvl = 1; lvl <= 83; ++lvl)
+            {
+                if (BaseGoldTable[exp][lvl] > 0.0f)
+                    continue;
+
+                uint32 prevLvl = 0;
+                for (uint32 p = lvl; p > 1; --p)
+                {
+                    if (BaseGoldTable[exp][p - 1] > 0.0f)
+                    {
+                        prevLvl = p - 1;
+                        break;
+                    }
+                }
+
+                uint32 nextLvl = 0;
+                for (uint32 n = lvl + 1; n <= 83; ++n)
+                {
+                    if (BaseGoldTable[exp][n] > 0.0f)
+                    {
+                        nextLvl = n;
+                        break;
+                    }
+                }
+
+                if (prevLvl > 0 && nextLvl > 0)
+                {
+                    float t = static_cast<float>(lvl - prevLvl) / static_cast<float>(nextLvl - prevLvl);
+                    BaseGoldTable[exp][lvl] = BaseGoldTable[exp][prevLvl] + t * (BaseGoldTable[exp][nextLvl] - BaseGoldTable[exp][prevLvl]);
+                }
+                else if (prevLvl > 0)
+                {
+                    BaseGoldTable[exp][lvl] = BaseGoldTable[exp][prevLvl];
+                }
+                else if (nextLvl > 0)
+                {
+                    BaseGoldTable[exp][lvl] = BaseGoldTable[exp][nextLvl];
+                }
+                else
+                {
+                    BaseGoldTable[exp][lvl] = (exp > 0 && BaseGoldTable[exp - 1][lvl] > 0.0f) ? BaseGoldTable[exp - 1][lvl] : 1.0f;
+                }
+            }
+        }
+
+        isBaseGoldBuilt.store(true, std::memory_order_release);
+
+        LOG_INFO("module",
+            "mod-global-scaling: Built BaseGold median table (copper) -> Vanilla Lv10: {:.0f}, Lv60: {:.0f} | TBC Lv70: {:.0f} | WotLK Lv80: {:.0f}",
+            BaseGoldTable[0][10], BaseGoldTable[0][60], BaseGoldTable[1][70], BaseGoldTable[2][80]);
+    }
+
+    float ComputeGoldScalingRatio(CreatureTemplate const* cInfo, uint32 nativeLevel, uint32 targetLevel, float maxRatio)
+    {
+        if (!cInfo || !isBaseGoldBuilt.load(std::memory_order_acquire))
+            return 1.0f;
+
+        // Level-5 native floor smooths 1-4 copper starter-zone variance
+        uint32 safeNativeLvl = std::max<uint32>(5u, nativeLevel);
+        uint32 safeTargetLvl = std::max<uint32>(safeNativeLvl, targetLevel);
+
+        uint32 nativeExp = std::min<uint32>(cInfo->expansion, 2u);
+        uint32 targetExp = GetTargetExpansionForLevel(safeTargetLvl, nativeExp);
+
+        if (safeTargetLvl == safeNativeLvl && targetExp == nativeExp)
+            return 1.0f;
+
+        uint32 nativeIdx = std::min<uint32>(safeNativeLvl, 83u);
+        uint32 targetIdx = std::min<uint32>(safeTargetLvl, 83u);
+
+        float nativeGold = std::max(1.0f, BaseGoldTable[nativeExp][nativeIdx]);
+        float targetGold = std::max(1.0f, BaseGoldTable[targetExp][targetIdx]);
+        float overCap    = (safeTargetLvl > 83u) ? (static_cast<float>(safeTargetLvl) / 83.0f) : 1.0f;
+
+        float ratio = (targetGold / nativeGold) * overCap;
+        return std::clamp(ratio, 1.0f, std::max(1.0f, maxRatio));
+    }
+
+    void EnsureConfigLoaded();
+
+    // Scales loot->gold once per slain creature using the multiplier cached while the creature was alive.
+    // Never modifies items, drop rates, reputation, or any unit fields.
+    bool ApplyLootGoldScaling(Creature* creature, Loot* loot)
+    {
+        if (!creature || !loot || loot->gold == 0 || creature->IsAlive())
+            return false;
+
+        EnsureConfigLoaded();
+
+        bool enable = false;
+        bool goldEnable = false;
+        {
+            std::shared_lock<std::shared_mutex> configLock(ConfigRWLock);
+            enable = Enable;
+            goldEnable = GoldEnable;
+        }
+
+        if (!enable || !goldEnable)
+            return false;
+
+        uint64 guid = creature->GetGUID().GetRawValue();
+        float goldMult = 1.0f;
+
+        {
+            std::unique_lock<std::shared_mutex> lock(CacheMutex);
+            auto it = creatureBaseStatsCache.find(guid);
+            if (it == creatureBaseStatsCache.end())
+                return false;
+
+            if (it->second.AppliedRevision == 0 || it->second.LootGoldScaled)
+                return false;
+
+            it->second.LootGoldScaled = true;
+            goldMult = it->second.EffectiveGoldMult;
+        }
+
+        if (goldMult <= 0.0f)
+        {
+            loot->gold = 0;
+            return true;
+        }
+
+        if (std::abs(goldMult - 1.0f) < 0.001f)
+            return false;
+
+        double scaled = std::round(static_cast<double>(loot->gold) * static_cast<double>(goldMult));
+        uint32 newGold = (scaled >= 2000000000.0) ? 2000000000u : static_cast<uint32>(std::max(1.0, scaled));
+        if (newGold == loot->gold)
+            return false;
+
+        loot->gold = newGold;
+        return true;
     }
 
     void SchedulePeriodicCheck(Creature* creature);
@@ -1159,6 +1365,15 @@ namespace GlobalScaleConfig
             FollowInstanceLeaderAffectRaids = sConfigMgr->GetOption<bool>("GlobalScaling.FollowInstanceLeader.AffectRaids", true);
             FollowInstanceLeaderPriorityOverNamed = sConfigMgr->GetOption<bool>("GlobalScaling.FollowInstanceLeader.PriorityOverNamed", true);
 
+            QuestXPEnable = sConfigMgr->GetOption<bool>("GlobalScaling.QuestXP.Enable", false);
+            QuestXPMult = std::max(0.0f, sConfigMgr->GetOption<float>("GlobalScaling.QuestXP.Mult", 1.0f));
+            QuestXPAffectMaxLevel = sConfigMgr->GetOption<bool>("GlobalScaling.QuestXP.AffectMaxLevel", true);
+            QuestXPMaxLevelGoldMult = std::max(0.0f, sConfigMgr->GetOption<float>("GlobalScaling.QuestXP.MaxLevelGoldMult", 1.0f));
+            QuestXPVisualLevelEnable = sConfigMgr->GetOption<bool>("GlobalScaling.QuestXP.VisualLevel.Enable", true);
+
+            GoldEnable = sConfigMgr->GetOption<bool>("GlobalScaling.Gold.Enable", true);
+            GoldMaxRatio = std::max(1.0f, sConfigMgr->GetOption<float>("GlobalScaling.Gold.MaxRatio", 20.0f));
+
             VisualRankUpdateEnable = sConfigMgr->GetOption<bool>("GlobalScaling.VisualRankUpdate.Enable", true);
             DynamicRankEnable = sConfigMgr->GetOption<bool>("GlobalScaling.Overworld.DynamicRank.Enable", false);
             DynamicRankAffectDungeons = sConfigMgr->GetOption<bool>("GlobalScaling.Overworld.DynamicRank.AffectDungeons", false);
@@ -1632,6 +1847,7 @@ namespace GlobalScaleConfig
         uint32 baseLevel = 80;
         float elementalMeleeMult = 0.38f;
         float scaleMult = 1.0f;
+        float goldMaxRatio = 20.0f;
 
         bool followNamedApplyHere = false;
         bool followOnlyAround = false;
@@ -1659,6 +1875,7 @@ namespace GlobalScaleConfig
                 if (ctx.IsRaid && !AffectRaids) isEligible = false;
                 visualRankUpdateEnable = VisualRankUpdateEnable;
                 elementalMeleeMult = ElementalMeleeMult;
+                goldMaxRatio = GoldMaxRatio;
 
                 baseLevel = ctx.IsRaid ? RaidBaseLevel : (ctx.IsDungeon ? DungeonBaseLevel : BaseLevel);
 
@@ -1894,6 +2111,8 @@ namespace GlobalScaleConfig
                         itBase->second.AppliedBaseLevel = baseStats.SpawnLevel;
                         itBase->second.HasCustomBaseLevel = false;
                         itBase->second.AppliedRevision = 0;
+                        itBase->second.EffectiveGoldMult = 1.0f;
+                        itBase->second.LootGoldScaled = false;
                         itBase->second.VisualRank = queryTemplate->rank;
                         itBase->second.VisualTypeFlags = queryTemplate->type_flags;
                         itBase->second.VisualRankOverridden = false;
@@ -1958,6 +2177,8 @@ namespace GlobalScaleConfig
         float intrinsicHealScale  = ratios.Heal;
 
         uint32 appliedLevel = isTrigger ? baseStats.SpawnLevel : static_cast<uint32>(targetLevel);
+        float intrinsicGoldScale = isTrigger ? 1.0f : ComputeGoldScalingRatio(cInfo, baseStats.SpawnLevel, static_cast<uint32>(targetLevel), goldMaxRatio);
+        float effectiveGoldMult  = std::max(0.0f, intrinsicGoldScale * ctx.Mults.Gold);
 
         {
             std::unique_lock<std::shared_mutex> lock(CacheMutex);
@@ -1972,6 +2193,8 @@ namespace GlobalScaleConfig
                 it->second.IntrinsicSpellScale = intrinsicSpellScale;
                 it->second.IntrinsicDoTScale = intrinsicDoTScale;
                 it->second.IntrinsicHealScale = intrinsicHealScale;
+                it->second.EffectiveGoldMult = effectiveGoldMult;
+                it->second.LootGoldScaled = false;
             }
         }
 
@@ -2375,6 +2598,11 @@ void Global_Scaling_WorldScript::OnAfterConfigLoad(bool reload)
     GlobalScaleConfig::Load(reload);
 }
 
+void Global_Scaling_WorldScript::OnStartup()
+{
+    GlobalScaleConfig::BuildBaseGoldTable();
+}
+
 Global_Scaling_CreatureScript::Global_Scaling_CreatureScript() : AllCreatureScript("Global_Scaling_CreatureScript") { }
 
 void Global_Scaling_CreatureScript::OnCreatureAddWorld(Creature* creature)
@@ -2525,6 +2753,25 @@ void Global_Scaling_PlayerScript::OnPlayerLevelChanged(Player* player, uint8 /*o
 
     GlobalScaleConfig::EnsureConfigLoaded();
 
+    // Refresh active quest log query responses so scaled quest levels/colors stay in sync on level-up
+    bool refreshQuestVisuals = false;
+    {
+        std::shared_lock<std::shared_mutex> configLock(GlobalScaleConfig::ConfigRWLock);
+        refreshQuestVisuals = GlobalScaleConfig::Enable && GlobalScaleConfig::QuestXPEnable && GlobalScaleConfig::QuestXPVisualLevelEnable;
+    }
+
+    if (refreshQuestVisuals && player->PlayerTalkClass)
+    {
+        for (uint16 slot = 0; slot < MAX_QUEST_LOG_SIZE; ++slot)
+        {
+            if (uint32 questId = player->GetQuestSlotQuestId(slot))
+            {
+                if (Quest const* q = sObjectMgr->GetQuestTemplate(questId))
+                    player->PlayerTalkClass->SendQuestQueryResponse(q);
+            }
+        }
+    }
+
     uint64 guid = player->GetGUID().GetRawValue();
     bool isTrackedNamed = (GlobalScaleConfig::FollowPlayerTrackedGuid.load(std::memory_order_acquire) == guid);
 
@@ -2643,6 +2890,142 @@ void Global_Scaling_PlayerScript::OnPlayerMapChanged(Player* player)
     }
 }
 
+void Global_Scaling_PlayerScript::OnPlayerQuestComputeXP(Player* player, Quest const* quest, uint32& xpValue)
+{
+    if (!player || !quest)
+        return;
+
+    GlobalScaleConfig::EnsureConfigLoaded();
+
+    bool enable = false;
+    bool questXpEnable = false;
+    float questXpMult = 1.0f;
+    {
+        std::shared_lock<std::shared_mutex> configLock(GlobalScaleConfig::ConfigRWLock);
+        enable = GlobalScaleConfig::Enable;
+        questXpEnable = GlobalScaleConfig::QuestXPEnable;
+        questXpMult = GlobalScaleConfig::QuestXPMult;
+    }
+
+    if (!enable || !questXpEnable)
+        return;
+
+    uint32 maxPlayerLevel = sWorld->getIntConfig(CONFIG_MAX_PLAYER_LEVEL);
+    uint32 playerLevel = player->GetLevel();
+
+    // At max level, AzerothCore awards 0 XP and converts to gold (handled in OnPlayerCompleteQuest)
+    if (playerLevel >= maxPlayerLevel)
+        return;
+
+    // Exclude non-daily repeatable turn-ins (e.g. cloth turn-ins) to prevent XP exploits
+    if (quest->IsRepeatable() && !quest->IsDaily())
+        return;
+
+    // Respect quests without XP (RewardXPDifficulty == 0) and quests already auto-scaled (-1)
+    uint32 xpId = quest->GetXPId();
+    int32 questLevel = quest->GetQuestLevel();
+    if (xpId == 0 || xpId >= 10 || questLevel <= 0)
+        return;
+
+    // Upward-only: keep native XP for quests whose native level is already >= player level
+    if (static_cast<int32>(playerLevel) <= questLevel)
+        return;
+
+    if (QuestXPEntry const* xpEntry = sQuestXPStore.LookupEntry(playerLevel))
+    {
+        uint32 baseScaledXp = xpEntry->Exp[xpId];
+        if (baseScaledXp > 0)
+        {
+            // Uses raw QuestXP.dbc value (removes gray-quest decay) and applies server Rate.XP.Quest once
+            float xpRate = sWorld->getRate(RATE_XP_QUEST);
+            float finalXp = static_cast<float>(baseScaledXp) * xpRate * questXpMult;
+            xpValue = std::max<uint32>(1u, static_cast<uint32>(finalXp));
+        }
+    }
+}
+
+void Global_Scaling_PlayerScript::OnPlayerCompleteQuest(Player* player, Quest const* quest)
+{
+    if (!player || !quest)
+        return;
+
+    GlobalScaleConfig::EnsureConfigLoaded();
+
+    bool enable = false;
+    bool questXpEnable = false;
+    bool affectMaxLevel = true;
+    float maxLevelGoldMult = 1.0f;
+    {
+        std::shared_lock<std::shared_mutex> configLock(GlobalScaleConfig::ConfigRWLock);
+        enable = GlobalScaleConfig::Enable;
+        questXpEnable = GlobalScaleConfig::QuestXPEnable;
+        affectMaxLevel = GlobalScaleConfig::QuestXPAffectMaxLevel;
+        maxLevelGoldMult = GlobalScaleConfig::QuestXPMaxLevelGoldMult;
+    }
+
+    if (!enable || !questXpEnable || !affectMaxLevel || maxLevelGoldMult <= 0.0f)
+        return;
+
+    uint32 maxPlayerLevel = sWorld->getIntConfig(CONFIG_MAX_PLAYER_LEVEL);
+    if (player->GetLevel() < maxPlayerLevel)
+        return;
+
+    // Exclude non-daily repeatable turn-ins to prevent gold exploits
+    if (quest->IsRepeatable() && !quest->IsDaily())
+        return;
+
+    uint32 xpId = quest->GetXPId();
+    int32 questLevel = quest->GetQuestLevel();
+    if (xpId == 0 || xpId >= 10 || questLevel <= 0)
+        return;
+
+    // Upward-only: native max-level quests already grant full max-level gold
+    if (static_cast<int32>(maxPlayerLevel) <= questLevel)
+        return;
+
+    if (QuestXPEntry const* xpEntry = sQuestXPStore.LookupEntry(maxPlayerLevel))
+    {
+        uint32 baseScaledXp = xpEntry->Exp[xpId];
+        if (baseScaledXp == 0)
+            return;
+
+        // Standard WotLK 3.3.5a XP-to-gold conversion at max level: 6 copper per base XP
+        uint32 scaledMaxLevelCopper = static_cast<uint32>(static_cast<float>(baseScaledXp) * 6.0f * maxLevelGoldMult);
+        uint32 nativeMaxLevelCopper = quest->GetRewMoneyMaxLevel();
+
+        if (scaledMaxLevelCopper > nativeMaxLevelCopper)
+        {
+            uint32 bonusCopper = scaledMaxLevelCopper - nativeMaxLevelCopper;
+            player->ModifyMoney(static_cast<int32>(bonusCopper));
+
+            if (WorldSession* session = player->GetSession())
+            {
+                uint32 gold   = bonusCopper / 10000u;
+                uint32 silver = (bonusCopper % 10000u) / 100u;
+                uint32 copper = bonusCopper % 100u;
+                ChatHandler(session).PSendSysMessage("Global Scaling: +{}g {}s {}c scaled max-level quest bonus.", gold, silver, copper);
+            }
+        }
+    }
+}
+
+void Global_Scaling_PlayerScript::OnPlayerBeforeLootMoney(Player* player, Loot* loot)
+{
+    if (!player || !loot || loot->gold == 0)
+        return;
+
+    ObjectGuid lootGuid = player->GetLootGUID();
+    if (!lootGuid.IsCreature())
+        return;
+
+    Map* map = player->FindMap();
+    if (!map)
+        return;
+
+    if (Creature* creature = map->GetCreature(lootGuid))
+        GlobalScaleConfig::ApplyLootGoldScaling(creature, loot);
+}
+
 global_scaling_commandscript::global_scaling_commandscript() : CommandScript("global_scaling_commandscript") { }
 
 ChatCommandTable global_scaling_commandscript::GetCommands() const
@@ -2710,6 +3093,10 @@ bool global_scaling_commandscript::HandleScalingInfoCommand(ChatHandler* handler
     uint32 owLvl, dunLvl, raidLvl, delay;
     float elemMelee, elemWeaponSpell, followRadius;
     size_t zoneCount, forceRankCount;
+    bool questXpEnable, questXpMaxLvl, questXpVisual;
+    float questXpMult, questXpGoldMult;
+    bool goldEnable;
+    float goldMaxRatio;
 
     {
         std::shared_lock<std::shared_mutex> configLock(GlobalScaleConfig::ConfigRWLock);
@@ -2742,6 +3129,13 @@ bool global_scaling_commandscript::HandleScalingInfoCommand(ChatHandler* handler
         dynRaids = GlobalScaleConfig::DynamicRankAffectRaids;
         zoneCount = GlobalScaleConfig::DynamicRankZones.size();
         forceRankCount = GlobalScaleConfig::ForceCreatureRanks.size();
+        questXpEnable = GlobalScaleConfig::QuestXPEnable;
+        questXpMult = GlobalScaleConfig::QuestXPMult;
+        questXpMaxLvl = GlobalScaleConfig::QuestXPAffectMaxLevel;
+        questXpGoldMult = GlobalScaleConfig::QuestXPMaxLevelGoldMult;
+        questXpVisual = GlobalScaleConfig::QuestXPVisualLevelEnable;
+		goldEnable = GlobalScaleConfig::GoldEnable;
+        goldMaxRatio = GlobalScaleConfig::GoldMaxRatio;
     }
 
     uint32 activeFollowLevel = GlobalScaleConfig::FollowPlayerActiveLevel.load(std::memory_order_acquire);
@@ -2792,6 +3186,15 @@ bool global_scaling_commandscript::HandleScalingInfoCommand(ChatHandler* handler
         zoneCount,
         dynDungeons ? "YES" : "NO",
         dynRaids ? "YES" : "NO");
+    handler->PSendSysMessage("Quest XP Scaling (QuestXP.dbc) -> {} | XP Mult: {:.2f} | Max-Level Gold: {} ({:.2f}x) | Visual Quest Level: {}",
+        questXpEnable ? "ON" : "OFF",
+        questXpMult,
+        questXpMaxLvl ? "ON" : "OFF",
+        questXpGoldMult,
+        questXpVisual ? "ON" : "OFF");
+    handler->PSendSysMessage("Creature Loot Gold Scaling (BaseGold Table) -> {} | Max Ratio: {:.1f}x",
+        goldEnable ? "ON" : "OFF",
+        goldMaxRatio);
     return true;
 }
 
@@ -4091,4 +4494,125 @@ void Global_Scaling_UnitScript::ModifyHealReceived(Unit* target, Unit* healer, u
 
     if (totalHealMult != 1.0f)
         addhealth = static_cast<uint32>(addhealth * totalHealMult);
+}
+
+Global_Scaling_ServerScript::Global_Scaling_ServerScript() : ServerScript("Global_Scaling_ServerScript") { }
+
+bool Global_Scaling_ServerScript::CanPacketSend(WorldSession* session, WorldPacket const& packet)
+{
+    static thread_local bool s_isSendingPatchedPacket = false;
+    if (s_isSendingPatchedPacket)
+        return true;
+
+    if (!session)
+        return true;
+
+    uint16 opcode = packet.GetOpcode();
+    if (opcode != SMSG_QUEST_QUERY_RESPONSE && opcode != SMSG_LOOT_RESPONSE)
+        return true;
+
+    Player* player = session->GetPlayer();
+    if (!player)
+        return true;
+
+    GlobalScaleConfig::EnsureConfigLoaded();
+
+    struct ScopedBoolReset
+    {
+        bool& Flag;
+        ~ScopedBoolReset() { Flag = false; }
+    };
+
+    if (opcode == SMSG_QUEST_QUERY_RESPONSE)
+    {
+        if (packet.size() < 12)
+            return true;
+
+        bool enable = false;
+        bool questXpEnable = false;
+        bool visualLevelEnable = true;
+        {
+            std::shared_lock<std::shared_mutex> configLock(GlobalScaleConfig::ConfigRWLock);
+            enable = GlobalScaleConfig::Enable;
+            questXpEnable = GlobalScaleConfig::QuestXPEnable;
+            visualLevelEnable = GlobalScaleConfig::QuestXPVisualLevelEnable;
+        }
+
+        if (!enable || !questXpEnable || !visualLevelEnable)
+            return true;
+
+        // SMSG_QUEST_QUERY_RESPONSE layout (WotLK 3.3.5a):
+        // [0..3] uint32 QuestId | [4..7] uint32 QuestMethod | [8..11] int32 QuestLevel
+        uint32 questId = 0;
+        int32 origQuestLevel = 0;
+        std::memcpy(&questId, packet.contents(), sizeof(uint32));
+        std::memcpy(&origQuestLevel, packet.contents() + 8, sizeof(int32));
+
+        if (origQuestLevel <= 0)
+            return true;
+
+        uint32 maxPlayerLevel = sWorld->getIntConfig(CONFIG_MAX_PLAYER_LEVEL);
+        int32 targetLevel = static_cast<int32>(std::min<uint32>(player->GetLevel(), maxPlayerLevel));
+        if (targetLevel <= origQuestLevel)
+            return true;
+
+        Quest const* quest = sObjectMgr->GetQuestTemplate(questId);
+        if (!quest || quest->GetXPId() == 0 || (quest->IsRepeatable() && !quest->IsDaily()))
+            return true;
+
+        WorldPacket patchedPacket(packet);
+        patchedPacket.put<int32>(8, targetLevel);
+
+        s_isSendingPatchedPacket = true;
+        ScopedBoolReset resetGuard{ s_isSendingPatchedPacket };
+        session->SendPacket(&patchedPacket);
+        return false;
+    }
+
+    // SMSG_LOOT_RESPONSE layout (WotLK 3.3.5a):
+    // [0..7] uint64 LootTargetGuid | [8] uint8 LootType | [9..12] uint32 Gold (when LootType != LOOT_NONE)
+    if (opcode == SMSG_LOOT_RESPONSE)
+    {
+        if (packet.size() < 13)
+            return true;
+
+        uint64 rawGuid = 0;
+        uint8 lootType = 0;
+        uint32 packetGold = 0;
+        std::memcpy(&rawGuid, packet.contents(), sizeof(uint64));
+        std::memcpy(&lootType, packet.contents() + 8, sizeof(uint8));
+        std::memcpy(&packetGold, packet.contents() + 9, sizeof(uint32));
+
+        if (lootType != LOOT_CORPSE || packetGold == 0)
+            return true;
+
+        ObjectGuid lootGuid(rawGuid);
+        if (!lootGuid.IsCreature())
+            return true;
+
+        Map* map = player->FindMap();
+        Creature* creature = map ? map->GetCreature(lootGuid) : nullptr;
+        if (!creature || creature->IsAlive())
+            return true;
+
+        // Sanity guard: ensure offset 9 matches live creature->loot.gold before scaling/patching
+        if (creature->loot.gold == 0 || creature->loot.gold != packetGold)
+            return true;
+
+        if (!GlobalScaleConfig::ApplyLootGoldScaling(creature, &creature->loot))
+            return true;
+
+        if (creature->loot.gold == packetGold)
+            return true;
+
+        WorldPacket patchedPacket(packet);
+        patchedPacket.put<uint32>(9, creature->loot.gold);
+
+        s_isSendingPatchedPacket = true;
+        ScopedBoolReset resetGuard{ s_isSendingPatchedPacket };
+        session->SendPacket(&patchedPacket);
+        return false;
+    }
+
+    return true;
 }
