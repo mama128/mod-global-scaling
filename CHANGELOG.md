@@ -4,24 +4,21 @@ All notable changes to **`mod-global-scaling`** are documented in this file.
 
 ---
 
-## [v2.1.0] — Quest XP (`QuestXP.dbc`), Max-Level Quest Gold & `BaseGold` Loot Money Scaling
+## [2.1.0] - 2026-12-13
 
 ### Added
-- **Quest XP Scaling (`QuestXP.dbc` — `GlobalScaling.QuestXP.*`):**
-  - Dynamically scales legacy quest XP rewards upward to match the player's current level using Blizzard's native `QuestXP.dbc` table and each quest's `RewardXPDifficulty` (`1`–`9`).
-  - Removes gray-quest XP decay while respecting the server's `Rate.XP.Quest` setting. Runs upward-only (quests whose native level is already higher than the player's level remain untouched) and excludes non-daily repeatable turn-ins.
-  - **Max-Level Gold Conversion (`QuestXP.AffectMaxLevel` & `MaxLevelGoldMult`):** At max level (e.g., Level 80), grants the bonus difference between the scaled `QuestXP.dbc` XP-to-gold conversion (`6 copper` per base XP point) and the quest's native max-level gold reward upon completion, with a chat notification.
-  - **In-Memory Quest Log Level & Color Sync (`QuestXP.VisualLevel.Enable`):** Intercepts outgoing `SMSG_QUEST_QUERY_RESPONSE` packets via `Global_Scaling_ServerScript` so scaled quests display the player's current level and appropriate difficulty color in the Quest Log and Quest Details window without database edits, refreshing active quests automatically on level-up.
-- **Creature Loot Money Scaling (`BaseGold` Median Table — `GlobalScaling.Gold.*`):**
-  - Builds an in-memory `BaseGold[expansion][level]` median copper curve at server startup (`WorldScript::OnStartup`) directly from loaded normal (`rank == 0`) `creature_template` entries with no SQL queries or arbitrary exponential curves.
-  - Scales **only** corpse money (`loot->gold`) upward using `BaseGold[targetExp][targetLvl] / BaseGold[nativeExp][nativeLvl]` (capped by `GlobalScaling.Gold.MaxRatio`, default `20.0`) combined with each creature's configured `.Gold` multiplier.
-  - Leaves item drops, drop rates, reputation gains, kill XP, and pickpocketing untouched; creatures that natively drop `0` copper remain at `0`.
-  - Synchronizes the loot window display (`SMSG_LOOT_RESPONSE`) and party split (`OnPlayerBeforeLootMoney` fallback) with an anti-double-scaling guard (`LootGoldScaled`).
-  - Caches `EffectiveGoldMult` while the creature is alive so slain corpses preserve the exact multiplier from the level they were killed (even if the player levels up before looting) without altering dead unit stats.
+- **Quest XP Scaling (`QuestXP.dbc`):** Upward-only quest XP scaling via `OnPlayerQuestComputeXP` using `QuestXP.dbc` at the player's current level (removes gray-quest decay, applies `Rate.XP.Quest` once with `GlobalScaling.QuestXP.Mult`, and skips non-daily repeatables, zero-XP quests, and auto-scaled quests).
+- **Dynamic Visual Quest Level (`SMSG_QUEST_QUERY_RESPONSE`):** Patches displayed quest levels in-flight (upward-only, capped at `CONFIG_MAX_PLAYER_LEVEL`) and refreshes active quest log entries on level-up (`OnPlayerLevelChanged`).
+- **Max-Level Quest Gold Scaling:** Converts scaled `QuestXP.dbc` base XP at max level (`6 copper` per base XP × `GlobalScaling.QuestXP.MaxLevelGoldMult`) in `OnPlayerCompleteQuest` and grants the bonus difference over `RewMoneyMaxLevel` with a chat notification.
+- **Creature Loot Money Scaling (`BaseGold` Median Table):** Zero-SQL in-memory `BaseGold[expansion][level]` curve built at startup (`OnStartup`) from normal (`rank == 0`) `creature_template` gold drops with linear interpolation, level-5 floor, and `GlobalScaling.Gold.MaxRatio` clamp; applied once per slain creature via `OnPlayerBeforeLootMoney` and `SMSG_LOOT_RESPONSE` packet patching (with live `creature->loot.gold` sanity check).
+- **Configuration options (`mod_global_scaling.conf`):** Added `GlobalScaling.QuestXP.Enable`, `GlobalScaling.QuestXP.Mult`, `GlobalScaling.QuestXP.AffectMaxLevel`, `GlobalScaling.QuestXP.MaxLevelGoldMult`, `GlobalScaling.QuestXP.VisualLevel.Enable`, `GlobalScaling.Gold.Enable`, and `GlobalScaling.Gold.MaxRatio`.
 
-### Changed & Improved
-- **`.gscaling info` Output:** Updated to report live `QuestXP.dbc` and `BaseGold` Creature Loot Money scaling status and multipliers.
-- **Default `.Gold` Multipliers Recalibrated:** Normalized Overworld and Instance `.Gold` multipliers in `mod_global_scaling.conf.dist` around `1.0`–`2.0` now that the `BaseGold` table handles cross-expansion copper scaling.
+### Changed
+- **`.gscaling info`:** Now displays active status and multipliers for Quest XP Scaling and Creature Loot Gold Scaling.
+
+### Fixed
+- **Delayed-spawn & event-locked creatures (`OnCreatureAddWorld`, `OnUnitEnterCombat`):** Added an attackable-state watcher (`UNIT_FLAG_NON_ATTACKABLE` / `UNIT_FLAG_NOT_SELECTABLE`, polling every `500 ms` up to ~12s) and full combat-pull resync from cached native `baseStats` so delayed/scripted spawns (e.g., Shadowmoon Infernals) and pre-spawned locked bosses (e.g., *High Priest Neferset*) receive full HP, mana, damage, scale, and visual rank scaling without double-scaling or manual `.gscaling update`.
+- **Visual model scale persistence (`CachedBaseStats::ScaledScale`, `SchedulePeriodicCheck`):** Cached each scaled creature's target `OBJECT_FIELD_SCALE_X` (`OriginalScale * scaleMult`) and added a lightweight periodic scale realignment (`> 0.001f` drift check) to counter spawn animations and simultaneous multi-event scripts (e.g., overlapping meteor spawns) without redundant stat recalculation in combat.
 
 ### Upgrading from v2.0.0
 - Add the new `GlobalScaling.QuestXP.*` and `GlobalScaling.Gold.*` keys to your active `configs/modules/mod_global_scaling.conf`.
