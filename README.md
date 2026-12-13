@@ -10,6 +10,8 @@ Instead of flat, one-size-fits-all multipliers, all default settings are tuned a
 
 > **Want to customize boss encounters beyond levels and stats, such as CC immunity for Vanilla bosses?** Check out **[mod-epic-bosses](https://github.com/mama128/mod-epic-bosses)**.
 
+> 📋 **Recent Changes:** See [CHANGELOG.md](CHANGELOG.md) for the full version history.
+
 ---
 
 ## 🛡️ Non-Intrusive & Safe In-Memory Architecture
