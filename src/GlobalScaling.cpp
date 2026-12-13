@@ -323,6 +323,7 @@ namespace GlobalScaleConfig
         uint32 OriginalResistances[6];
         uint32 OriginalStats[2];
         float OriginalScale;
+        float ScaledScale;
         float ScaledMinDmg;
         float IntrinsicDmgScale;
         float IntrinsicSpellScale;
@@ -475,7 +476,7 @@ namespace GlobalScaleConfig
             for (int i = 0; i < 6; ++i)
                 baseStats.OriginalResistances[i] = creature->GetUInt32Value(UNIT_FIELD_RESISTANCES + 1 + i);
         }
-
+        baseStats.ScaledScale = baseStats.OriginalScale;
         baseStats.ScaledMinDmg = baseStats.MinDmg;
         baseStats.OriginalStats[0] = creature->GetUInt32Value(UNIT_FIELD_STAT0);
         baseStats.OriginalStats[1] = creature->GetUInt32Value(UNIT_FIELD_STAT1);
@@ -2324,9 +2325,19 @@ namespace GlobalScaleConfig
         if (!damageOnly && !isTrigger)
         {
             float targetScale = baseStats.OriginalScale * scaleMult;
-            if (targetScale > 0.0f && std::abs(creature->GetFloatValue(OBJECT_FIELD_SCALE_X) - targetScale) > 0.0001f)
+            if (targetScale > 0.0f)
             {
-                creature->SetObjectScale(targetScale);
+                {
+                    std::unique_lock<std::shared_mutex> lock(CacheMutex);
+                    auto it = creatureBaseStatsCache.find(creatureGuid);
+                    if (it != creatureBaseStatsCache.end())
+                        it->second.ScaledScale = targetScale;
+                }
+
+                if (std::abs(creature->GetFloatValue(OBJECT_FIELD_SCALE_X) - targetScale) > 0.0001f)
+                {
+                    creature->SetObjectScale(targetScale);
+                }
             }
 
             if (visualRankUpdateEnable)
@@ -2452,6 +2463,7 @@ namespace GlobalScaleConfig
                     uint32 cachedAppliedBaseLevel = 0;
                     uint32 cachedVisualRank = 0;
                     uint32 cachedVisualFlags = 0;
+                    float cachedScaledScale = 0.0f;
 
                     {
                         std::shared_lock<std::shared_mutex> lock(CacheMutex);
@@ -2469,6 +2481,7 @@ namespace GlobalScaleConfig
                                 cachedVisualFlags = baseStats.VisualTypeFlags;
                                 cachedAppliedBaseLevel = baseStats.AppliedBaseLevel;
                                 hasCustomBaseLevel = baseStats.HasCustomBaseLevel;
+                                cachedScaledScale = baseStats.ScaledScale;
 
                                 if (baseStats.Entry != creature->GetCreatureTemplate()->Entry)
                                 {
@@ -2551,10 +2564,13 @@ namespace GlobalScaleConfig
                         if (visualEnabled && visualOverridden) {
                             SyncVisualRankToNearbyPlayers(creature, cachedVisualRank, cachedVisualFlags, false);
                         }
-						if (!creature->IsTrigger())
+
+                        if (!creature->IsTrigger() && cachedScaledScale > 0.0f &&
+                            std::abs(creature->GetFloatValue(OBJECT_FIELD_SCALE_X) - cachedScaledScale) > 0.001f)
                         {
-                            ApplyScalingToCreature(creature, false, false);
+                            creature->SetObjectScale(cachedScaledScale);
                         }
+
                         if (creature->IsInCombat()) {
                             ApplyScalingToCreature(creature, true);
                         } else if (!IsPlayerOwnedOrControlled(creature) && creature->IsAlive() && !creature->isDead()) {
@@ -4036,9 +4052,8 @@ void Global_Scaling_UnitScript::OnUnitEnterCombat(Unit* unit, Unit*)
         }
     }
 
-    if ((isEnabled && (!isScaled || revisionChanged || instanceLeaderChanged)) || (!isEnabled && isScaled)) {
-        GlobalScaleConfig::ApplyScalingToCreature(creature, false, true);
-    } else if (isEnabled && isScaled) {
+    if (isEnabled || isScaled)
+    {
         GlobalScaleConfig::ApplyScalingToCreature(creature, false, true);
     }
 
