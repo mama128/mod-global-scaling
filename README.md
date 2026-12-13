@@ -4,136 +4,132 @@
 
 **`mod-global-scaling`** is an in-memory C++ module for **AzerothCore 3.3.5a (Wrath of the Lich King)** built and balanced **primarily for Level 80 endgame content**. It dynamically scales world zones, dungeons, raids, and world bosses across **Vanilla**, **The Burning Crusade**, and **Wrath of the Lich King** so legacy content stays challenging and rewarding at max level with no permanent database edits.
 
-Instead of flat, one-size-fits-all multipliers, all default settings are tuned around **Level 80 endgame gear and encounters** through **per-expansion exponential curves**, **late-expansion catch-up modifiers**, **individual per-instance / per-difficulty configurations**, and **optional live Overworld/Dungeon/Raid rank promotion**.
+Instead of flat, one-size-fits-all multipliers, all default settings are tuned around **Level 80 endgame gear and encounters** using **AzerothCore's `CreatureBaseStats` (`creature_classlevelstats`) engine**, **automatic Vanilla Lv 20–60 `HealthModifier` drift normalization**, **per-expansion spell/heal/DoT exponents**, **individual per-instance / per-difficulty configurations**, and **optional live Overworld/Dungeon/Raid rank promotion**.
 
 **Level scaling** runs **upward-only** in memory (creatures scale up in level or revert cleanly to their cached native stats, without downgrading below their native level), while **stat multipliers** can be set above or below `1.0` to make encounters harder or easier. The module is also designed to stay **Playerbot-safe**. For players who want non-80 progression or custom brackets, it offers optional dynamic level-tracking modes, **`FollowPlayer`** (Overworld/solo) and **`FollowInstanceLeader`** (per-instance group/raid leader), which can be paired with custom `.conf` multipliers.
 
-> **Want to customize boss encounters beyond levels and stats, such as CC immunity for Vanilla boss?** Check out **[mod-epic-bosses](https://github.com/mama128/mod-epic-bosses)**.
+> **Want to customize boss encounters beyond levels and stats, such as CC immunity for Vanilla bosses?** Check out **[mod-epic-bosses](https://github.com/mama128/mod-epic-bosses)**.
+
 ---
 
-## 🛡️ 100% Non-Intrusive & Safe Architecture
+## 🛡️ Non-Intrusive & Safe In-Memory Architecture
 
-*⚠️ **Important Note:** This module scales non-critters creatures **dynamically in memory** (on-the-fly) as they spawn and enter combat. **It makes zero permanent changes to your server database (SQL)**. If you disable the module or change your configuration, all creatures instantly revert to their native Blizzard default values without requiring a database rollback.*
+*⚠️ **Important Note:** This module scales non-critter creatures **dynamically in memory** (on-the-fly) as they spawn and enter combat. **It makes no permanent changes to your server database (SQL)**. If you disable the module or change your configuration, creatures cleanly revert to their native Blizzard default values without requiring a database rollback.*
 
 ---
 
 ## 🎯 What to Expect (Design Philosophy & Baselines)
 
-When installing this module with the default configuration (`mod_global_scaling.conf.dist`), players can expect the entire world of Azeroth, Outland, and Northrend to be calibrated around **Tier 10 (Patch 3.3.5a) endgame standards** :
+When installing this module with the default configuration (`mod_global_scaling.conf.dist`), players can expect the entire world of Azeroth, Outland, and Northrend to be calibrated around **Tier 10 (Patch 3.3.5a) endgame standards**:
 
-* **Overworld Zones (Vanilla, TBC, WotLK):** All eligible creatures & NPC (excluding critters and those above the minimum native level floor) are scaled to Level 80+ (+1 for Elites/Rares, +2 for Rare Elites, +3 for Bosses), turning questing zones and outdoor elite areas into max-level endgame zones.
-* **All 5-Man Dungeons (Vanilla, TBC Normal/Heroic, WotLK Normal/Heroic):** Calibrated toward **WotLK Tier 10 Heroic Dungeons** (*Forge of Souls*, *Pit of Saron*, and *Halls of Reflection* Heroic).
-* **10-Man & 20-Man Raids (Zul'Gurub, AQ20, Karazhan, Zul'Aman, WotLK 10-Man):** Calibrated toward **Icecrown Citadel 10-Man Heroic / Ruby Sanctum 10-Man Heroic**.
-* **25-Man & 40-Man Raids (MC, BWL, AQ40, TBC 25-Man, WotLK 25-Man):** Calibrated toward **Icecrown Citadel 25-Man Heroic / Ruby Sanctum 25-Man Heroic**.
-* **World Bosses (Kazzak, Doomwalker, Azuregos, Dragons of Nightmare):** Individually overridden to Level 83 Skull Bosses Calibrated toward **Icecrown Citadel 25-Man Heroic / Ruby Sanctum 25-Man Heroic**.
+- **Overworld Zones (Vanilla, TBC, WotLK):** All eligible creatures & NPCs (excluding critters) are scaled to Level 80+ (+1 for Elites/Rares, +2 for Rare Elites, +3 for Bosses), turning questing zones and outdoor elite areas into max-level endgame zones with consistent WotLK Lv 80 baselines across expansions.
+- **All 5-Man Dungeons (Vanilla, TBC Normal/Heroic, WotLK Normal/Heroic):** Calibrated toward **WotLK Tier 10 Heroic Dungeons** (*Forge of Souls*, *Pit of Saron*, and *Halls of Reflection* Heroic).
+- **10-Man & 20-Man Raids (Zul'Gurub, AQ20, Karazhan, Zul'Aman, WotLK 10-Man):** Calibrated toward **Icecrown Citadel 10-Man Heroic / Ruby Sanctum 10-Man Heroic**.
+- **25-Man & 40-Man Raids (MC, BWL, AQ40, TBC 25-Man, WotLK 25-Man):** Calibrated toward **Icecrown Citadel 25-Man Heroic / Ruby Sanctum 25-Man Heroic**.
+- **World Bosses (Kazzak, Doomwalker, Azuregos, Dragons of Nightmare):** Individually overridden to Level 83 Skull Bosses calibrated toward **Icecrown Citadel 25-Man Heroic / Ruby Sanctum 25-Man Heroic**.
 
-
-### Balancing Note: Tuning is still a work in progress and is currently geared toward WotLK endgame progression (ICC / Ruby Sanctum gear level). If the default difficulty doesn't fit your playstyle, everything can be customized via the .conf file increase the values for a tougher challenge, or lower them to tailor the experience to your liking.
+> **Balancing Note (v2.0.0):** Tuning is geared toward WotLK endgame progression (ICC / Ruby Sanctum gear level). Because `v2.0.0` introduces the `CreatureBaseStats` engine and consolidated instance tier presets, individual instance multipliers may continue to receive fine-tuning in `v2.0.x` updates. Everything can be customized via `mod_global_scaling.conf`—increase multipliers for a tougher challenge, or lower them (even below `1.0`) to tailor the experience to your liking.
 
 ---
 
 ## ✨ Key Features
 
-### 1. Mathematical Exponential Scaling per Expansion
-Creatures from earlier expansions have fundamentally different base stat budgets in the database compared to WotLK creatures. The module calculates a level ratio (`TargetLevel / NativeLevel`) and applies customizable **exponential curves (`std::pow`)** separately for **Vanilla**, **TBC**, and **WotLK** across 7 distinct stat categories:
-* **Health (HP)**
-* **Mana**
-* **Melee / Ranged / Off-Hand Weapon Damage / Attack Power Ability (Damage)**
-* **Direct Spell Damage (Spell)**
-* **Healing Spells (Heal)** (percentage-based heals like `SPELL_EFFECT_HEAL_PCT` are automatically excluded so creatures don't overheal)
-* **Periodic Damage (DoTs)** (percentage-based Dots are automatically excluded so creatures don't One-Shot )
-* **Armor** (automatically capped at `10,643` unless the creature's native armor is already higher)
+### 1. Exact `CreatureBaseStats` Scaling, Vanilla Drift Normalization & Spell Exponents
+Rather than approximating stat growth with single exponential curves across expansions, `v2.0.0` computes scaling ratios directly from AzerothCore's **`creature_classlevelstats`** table (`sObjectMgr->GetCreatureBaseStats`) between each creature's native `SpawnLevel`/expansion and target level/expansion (upward-only, preserving each creature's `unit_class`, `ModHealth`, and `DamageModifier`):
+- **Health (HP)**
+- **Mana**
+- **Melee / Ranged / Off-Hand Weapon Damage & Attack Power (Damage)**
+- **Armor** (automatically capped at `10,643` unless the creature's native armor is already higher)
+- **Vanilla Lv 20–60 `HealthModifier` Drift Normalization:** In the WotLK 3.3.5a database, Vanilla Lv 1–20, TBC, and WotLK standard mobs generally use `HealthModifier = 1.0`, whereas Vanilla Lv 21–60 mobs step up progressively from `1.025` to `1.35`. When projecting Vanilla (`expansion = 0`) creatures onto TBC/WotLK tables (`targetExp >= 1`), the module automatically strips up to that expected drift curve based on `max(SpawnLevel, maxlevel)` so mid/high Vanilla zones (e.g., Plaguelands, Winterspring) align cleanly with WotLK Lv 80 baselines (~12,600 HP). Genuine heavy archetypes (such as Vanilla bears with higher modifiers) keep their relative bonus, creatures with `ModHealth <= 1.0` are never penalized, and TBC/WotLK Overworld maps (`530`, `571`, including Lv 58 Hellfire Peninsula) are strictly excluded.
+- **Direct Spell Damage (Spell)**, **Healing Spells (Heal)**, and **Periodic Damage (DoTs):** Anchored to the `CreatureBaseStats` damage progression (with a level-5 native floor to prevent low-level DBC `BasePoints` spikes) and modulated by per-expansion exponents (`GlobalScaling.Exponent.<Expansion>.{Spell|Heal|DoT}`). Percentage-based heals (`SPELL_EFFECT_HEAL_PCT`) and percentage-based DoTs (`SPELL_AURA_PERIODIC_DAMAGE_PERCENT`) are automatically excluded.
 
-**Spell Resistances (Resistance)** & **Gold** multiplicator exist in the module, but they are excluded from EXPONENTIAL CURVES.
+*(Note: **Spell Resistances (`Resistance`)** and **Gold** multipliers are present in the configuration, with `Gold` not yet applied to loot hooks in v2.0.0.)*
 
+### 2. Built-in C++ Combat & Cache Safeguards (Anti-One-Shot & Anti-Double-Dipping)
+- **Active Scaling Guard (`isActivelyScaled`):** Spell damage, periodic DoT ticks, and healing hooks verify that a creature is actively scaled before applying multipliers, preventing excluded, out-of-range, or unscaled creatures from receiving rank spell/DoT/heal multipliers.
+- **Clean Native Baseline Cache (`BuildCleanBaseStats`):** Validates live stats against `CreatureBaseStats` and maintains a clean per-entry native snapshot (`templateNativeStatsCache`) so respawns, phase/entry morphs, or reloads do not accidentally cache already-scaled stats.
+- **Core Level-Scaled Spell Protection:** Spells flagged with `SPELL_ATTR0_SCALES_WITH_CREATURE_LEVEL` (`Attributes & 0x00080000u`, such as *Armored Scorpid*'s *Poison*) already scale with creature level in AzerothCore and are not double-multiplied by the spell/DoT/heal hooks.
+- **No Double-Dipping on Weapon Spells:** Physical abilities based on weapon damage (`SPELL_EFFECT_WEAPON_DAMAGE`, `NORMALIZED_WEAPON_DMG`, `WEAPON_PERCENT_DAMAGE`) automatically scale via the creature's scaled Melee Damage and Attack Power and are not double-multiplied by the spell hook.
+- **Elemental Melee & Elemental Weapon-Spell Armor-Bypass Compensation (`ElementalMeleeMult` & `ElementalWeaponSpellMult`):** Raw boss melee damage is calibrated high to account for a Level 80 tank's physical armor mitigation (~65–70%). When an attack uses a non-physical school (Fire, Nature, Frost, Shadow, Arcane), it bypasses armor completely and would otherwise one-shot players. The module automatically detects and compensates for both cases independently (default `0.38`, configurable in `.conf`):
+  - **`GlobalScaling.ElementalMeleeMult`:** Automatically compensates elemental melee auto-attacks (`creature_template.dmgschool != 0`, e.g., Fire/Nature/Water elementals) without affecting standard caster spells, unscaled Level 80 WotLK mobs, or manually tuned `CustomCreatures`.
+  - **`GlobalScaling.ElementalWeaponSpellMult`:** Automatically compensates non-physical weapon-damage abilities (such as Captain Greenskin's Nature-school *Poisoned Harpoon*) cast by physical-melee creatures, preventing raw armor-tuned weapon damage from one-shotting party members while leaving standard caster spells (*Fireball*, *Frostbolt*, etc.) untouched.
+- **Player Pet & Guardian Protection:** Player-owned pets, summons, mind-controlled units, and guardians are strictly ignored so player damage is never artificially inflated.
+- **Hostile Healing & Player Proc Protection:** Prevents player/playerbot healing or proc-based heals triggered from boss debuffs (such as *Judgement of Light*, *Seal of Light*, and *Vampiric Embrace*) from healing hostile creatures or being amplified by enemy heal multipliers.
+- **Invisible Trigger Protection:** Traps, poison clouds, and invisible caster triggers (`Rank.Trigger`) scale their spell/DoT damage without having their level or visual model size altered.
+- **Native Level Preservation:** Creatures whose native spawn level is already higher than the calculated target level are not down-scaled, preserving their native `WeaponSkill` (`Level * 5`) against tanks.
+- **Dynamic Combat & Respawn Tracking:** Periodic checks and combat hooks ensure that tank debuffs on pull (e.g., *Demoralizing Shout*, *Thunder Clap*), phase shifts, or creature respawns do not revert a creature's melee damage or level.
+- **Enemy Pet & Summon Scaling:** Summoned enemy pets (such as Murloc *Crawlers*) scale cleanly via `CreatureBaseStats` using their spawned level so their health, melee hits, and abilities remain balanced.
+- **Reflected Spell Protection:** Automatically detects and ignores high-rank player spells reflected back by low-level creatures (e.g., *Obsidian Sentinel* or *Thorns*/*Fire Shield* effects) when `spellInfo->SpellLevel >= 71` on lower-level native mobs or when `SPELL_AURA_REFLECT_SPELLS` is active.
+- **Mana Burn & Power Drain Protection:** Direct and periodic mana burn/drain effects (`SPELL_EFFECT_POWER_BURN`, `SPELL_EFFECT_POWER_DRAIN`, `SPELL_AURA_PERIODIC_MANA_LEECH`) are excluded from spell damage multipliers unless manually overridden in `CustomDamageSpells`. This preserves their native tooltip behavior (e.g., `0.5` damage per point of mana drained) and prevents double-dipping against Level 80 player mana pools.
+- **Master & Difficulty Entry Support:** Automatically checks both `creature->GetEntry()` (Master Wowhead ID) and `cInfo->Entry` (`difficulty_entry_1/2/3`) for `CustomCreatures`, `ExcludedCreatures`, `ForceBossCreatures`, `ForceCreatureRanks`, and `SizeOverride.Creatures`.
+- **Corpse & Loot Protection:** Strict `IsAlive() && !isDead()` checks across all events and periodic timers prevent dead creatures from being reset to 1 HP and breaking skinning or loot tables.
 
-### 2. Low-Level Floor & Late-Expansion Catch-Up System
-* **Minimum Native Level Floor (`MinNativeLevel = 18`):** Prevents level 1–17 starter-zone creatures from exploding in stats due to extreme `80 / 1` level ratios by smoothing their baseline ratio.
-* **Late-Expansion Catch-Up (`GlobalScaling.CatchUp`):** Smoothly boosts higher-level overworld mobs in Vanilla (levels 18–60) and TBC (levels 58–70) so endgame zones like Silithus, Eastern Plaguelands, or Netherstorm feel appropriately stronger than early leveling zones.
+### 3. Overworld, Per-Instance, Per-Difficulty & Per-Rank Granularity
 
-### 3. Built-in C++ Combat Safeguards (Anti-One-Shot & Anti-Double-Dipping)
-* **No Double-Dipping on Weapon Spells:** Physical abilities based on weapon damage (`SPELL_EFFECT_WEAPON_DAMAGE`, `NORMALIZED_WEAPON_DMG`, `WEAPON_PERCENT_DAMAGE`) automatically scale via the creature's scaled Melee Damage and Attack Power and are not double-multiplied by the spell hook.
-* **Elemental Melee & Elemental Weapon-Spell Armor-Bypass Compensation (`ElementalMeleeMult` & `ElementalWeaponSpellMult`):** Raw boss melee damage is calibrated high to account for a Level 80 tank's physical armor mitigation (~65–70%). When an attack uses a non-physical school (Fire, Nature, Frost, Shadow, Arcane), it bypasses armor completely and would otherwise one-shot players. The module automatically detects and compensates for both cases independently (default `0.38`, configurable in `.conf`):
-  * **`GlobalScaling.ElementalMeleeMult`:** Automatically compensates elemental melee auto-attacks (`creature_template.dmgschool != 0`, e.g., Fire/Nature/Water elementals) without affecting standard caster spells, unscaled Level 80 WotLK mobs, or manually tuned `CustomCreatures`.
-  * **`GlobalScaling.ElementalWeaponSpellMult`:** Automatically compensates non-physical weapon-damage abilities (such as Captain Greenskin's Nature-school *Poisoned Harpoon*) cast by physical-melee creatures, preventing raw armor-tuned weapon damage from one-shotting party members while leaving standard caster spells (*Fireball*, *Frostbolt*, etc.) untouched.
-* **Player Pet & Guardian Protection:** Player-owned pets, summons, mind-controlled units, and guardians are strictly ignored so player damage is never artificially inflated.
-* **Hostile Healing & Player Proc Protection:** Prevents player/playerbot healing or proc-based heals triggered from boss debuffs (such as *Judgement of Light*, *Seal of Light*, and *Vampiric Embrace*) from healing hostile creatures or being amplified by enemy heal multipliers.
-* **Invisible Trigger Protection:** Traps, poison clouds, and invisible caster triggers (`Rank.Trigger`) scale their spell/DoT damage without having their level or visual model size altered.
-* **Native Level Preservation:** Creatures whose native spawn level is already higher than the calculated target level will never be down-scaled, preserving their native `WeaponSkill` (`Level * 5`) against tanks.
-* **Dynamic Combat & Respawn Tracking:** Periodic checks and combat hooks ensure that tank debuffs on pull (e.g., *Demoralizing Shout*, *Thunder Clap*), phase shifts, or creature respawns never revert a creature's melee damage or level.
-* **Enemy Pet & Summon Compensation:** In AzerothCore, `Guardian::InitStatsForLevel` automatically scales summoned enemy pets (such as Murloc *Crawlers*) to their master's level using a linear formula. The module detects level-scaled summons, bypasses redundant Catch-Up bonuses, and divides out the core's linear factor so enemy pets deal balanced melee and spell damage.
-* **Reflected Spell Protection:** Automatically detects and ignores high-rank player spells reflected back by low-level creatures (e.g., *Obsidian Sentinel* or *Thorns*/*Fire Shield* effects) when `spellInfo->SpellLevel >= 71` on lower-level native mobs or when `SPELL_AURA_REFLECT_SPELLS` is active.
-* **Percentage-Based Damage Exclusion:** Spells dealing damage based on max health percentage (`SPELL_AURA_PERIODIC_DAMAGE_PERCENT`) are automatically excluded from spell multipliers.
-* **Mana Burn & Power Drain Protection:** Direct and periodic mana burn/drain effects (`SPELL_EFFECT_POWER_BURN`, `SPELL_EFFECT_POWER_DRAIN`, `SPELL_AURA_PERIODIC_MANA_LEECH`) are excluded from spell damage multipliers unless manually overridden in `CustomDamageSpells`. This preserves their native tooltip behavior (e.g., `0.5` damage per point of mana drained) and prevents double-dipping against level 80 player mana pools.
-* **Master & Difficulty Entry Support:** Automatically checks both `creature->GetEntry()` (Master Wowhead ID) and `cInfo->Entry` (`difficulty_entry_1/2/3`) for `CustomCreatures`, `ExcludedCreatures`, `ForceBossCreatures`, `ForceCreatureRanks`, and `SizeOverride.Creatures`.
-* **Corpse & Loot Protection:** Strict `IsAlive() && !isDead()` checks across all events and periodic timers prevent dead creatures from being reset to 1 HP and breaking skinning or loot tables.
-
-### 4. Overworld, Per-Instance, Per-Difficulty & Per-Rank Granularity
-
-Scaling multipliers are split between **Overworld** zones and **Instanced** content in `mod_global_scaling.conf.dist`, allowing independent tuning for every creature rank :
+Scaling multipliers are split between **Overworld** zones and **Instanced** content in `mod_global_scaling.conf.dist`, allowing independent tuning for every creature rank:
 
 #### Overworld (Open World)
 Open-world creatures are scaled globally (or per expansion/continent) by their standard creature rank:
 - **`Normal`** (`rank == 0`) — Standard open-world mobs
-- **`Elite`** (`rank == 1`) — Elite from Group quests & outdoor elite zones
+- **`Elite`** (`rank == 1`) — Elites from group quests & outdoor elite zones
 - **`RareElite`** (`rank == 2`) — Rare elite spawns
 - **`Boss`** (`rank == 3`) — Outdoor raid/world bosses (Skull)
 - **`Rare`** (`rank == 4`) — Standard rare spawns
-- **`Trigger`** (`rank == 5` / `IsTrigger`) — Environmental hazards, traps & invisible casters ( Only GM can see them )
+- **`Trigger`** (`rank == 5` / `IsTrigger`) — Environmental hazards, traps & invisible casters (only GMs can see them)
 
 #### Dungeons & Raids (Per-Instance & Per-Difficulty)
 Every single dungeon and raid map ID in Vanilla, TBC, and WotLK is pre-configured in `mod_global_scaling.conf.dist` with 5 distinct rank tiers per difficulty (`0` = Normal / 10M, `1` = Heroic / 25M / 40M, `2` = 10M Heroic, `3` = 25M Heroic):
 - **`Trash`** (`rank == 0`, plus `rank == 4` Rare fallback) — Normal non-elite mobs, minor non-elite adds & non-elite rares *(typically only occurs if a non-elite rare is manually spawned inside an instance via `.npc add` or forced to rank `4`)*
-- **`Commander`** (`rank == 1`) — Standard dungeon/raid elites & Most elite adds
-- **`BossNonSkull`** (`rank == 2`, or dungeon boss / `ForceBossCreatures`) — Dungeon bosses, rare-elite bosses & Some elite adds
-- **`BossSkull`** (`rank == 3`) — Raid bosses & Some Skull elite adds
-- **`Trigger`** (`rank == 5` / `IsTrigger`) — Environmental hazards, traps & invisible casters ( Only GM can see them )
-  
-### 5. Custom Overrides (Creatures, Spells, and Visual Model Size)
+- **`Commander`** (`rank == 1`) — Standard dungeon/raid elites & most elite adds
+- **`BossNonSkull`** (`rank == 2`, or dungeon boss / `ForceBossCreatures`) — Dungeon bosses, rare-elite bosses & some elite adds
+- **`BossSkull`** (`rank == 3`) — Raid bosses & some Skull elite adds
+- **`Trigger`** (`rank == 5` / `IsTrigger`) — Environmental hazards, traps & invisible casters (only GMs can see them)
+
+### 4. Custom Overrides (Creatures, Spells, and Visual Model Size)
 Fine-tune specific encounters without recompiling:
-* **`GlobalScaling.CustomCreatures`:** Override Base Level, HP, Mana, Melee, Spell, Armor, Resistance, Gold, Heal, and DoT multipliers for specific NPC Entry IDs.
-* **Spell Overrides (`CustomDamageSpells`, `CustomHealingSpells`, `CustomShieldSpells`, `CustomMeleeSpells`):** Apply custom multipliers to specific Spell IDs (e.g., *Shield Slam* or specific boss abilities that don't scale).
-* **Visual Size Overrides (`SizeOverride.Maps`, `SizeOverride.Overworld` & `SizeOverride.Creatures`):** Multiplies the visual model scale (`OBJECT_FIELD_SCALE_X`) of creatures with full toggle support (`.Enable = 1/0`) and priority rules:
-  * **Overworld (`SizeOverride.Overworld`):** Scales overworld creatures per continent map ID (`MapID`) across 5 distinct ranks: `Trash`, `Elite`, `RareElite`, `Rare`, and `SkullBoss`.
-  * **Instances (`SizeOverride.Maps`):** Multiplies the visual model scale of trash mobs and bosses per dungeon/raid instance (`MapID`). In vanilla World of Warcraft, low-level dungeons (such as *Ragefire Chasm* or *The Deadmines*) natively feature much smaller creature and boss models compared to high-level endgame instances. This setting lets you scale up their physical presence so they look as intimidating as their new Level 80 endgame stats.
-  * **Creatures (`SizeOverride.Creatures`):** Multiplies the visual size of a specific creature or boss by its `EntryID`, taking absolute priority over both map-wide and overworld settings.
-  * **Automatic Friendly & Reputation NPC Protection (`SizeOverride.AffectFriendlyNPCs = 0`):** By default, friendly Alliance/Horde NPCs, Sanctuary/City citizens, Quest Givers, Vendors, Trainers, Guards, and Reputation-gated factions (e.g., *Timbermaw Hold*, *Sons of Hodir*, *The Oracles*, *Sporeggar*, *Aldor/Scryers*) keep their original `1.0x` visual size while still receiving full level 80 combat stat scaling. Hostile monsters including enemies killed for reputation are resized normally.
+- **`GlobalScaling.CustomCreatures`:** Override Base Level, HP, Mana, Melee, Spell, Armor, Resistance, Gold, Heal, and DoT multipliers for specific NPC Entry IDs.
+- **Spell Overrides (`CustomDamageSpells`, `CustomHealingSpells`, `CustomShieldSpells`, `CustomMeleeSpells`):** Apply custom multipliers to specific Spell IDs (e.g., *Shield Slam* or specific boss abilities that don't scale).
+- **Visual Size Overrides (`SizeOverride.Maps`, `SizeOverride.Overworld` & `SizeOverride.Creatures`):** Multiplies the visual model scale (`OBJECT_FIELD_SCALE_X`) of creatures with full toggle support (`.Enable = 1/0`) and priority rules:
+  - **Overworld (`SizeOverride.Overworld`):** Scales overworld creatures per continent map ID (`MapID`) across 5 distinct ranks: `Trash`, `Elite`, `RareElite`, `Rare`, and `SkullBoss`.
+  - **Instances (`SizeOverride.Maps`):** Multiplies the visual model scale of trash mobs and bosses per dungeon/raid instance (`MapID`). In Vanilla World of Warcraft, low-level dungeons (such as *Ragefire Chasm* or *The Deadmines*) natively feature much smaller creature and boss models compared to high-level endgame instances. This setting lets you scale up their physical presence so they look as intimidating as their new Level 80 endgame stats.
+  - **Creatures (`SizeOverride.Creatures`):** Multiplies the visual size of a specific creature or boss by its `EntryID`, taking absolute priority over both map-wide and overworld settings.
+  - **Automatic Friendly & Reputation NPC Protection (`SizeOverride.AffectFriendlyNPCs = 0`):** By default, friendly Alliance/Horde NPCs, Sanctuary/City citizens, Quest Givers, Vendors, Trainers, Guards, and Reputation-gated factions (e.g., *Timbermaw Hold*, *Sons of Hodir*, *The Oracles*, *Sporeggar*, *Aldor/Scryers*) keep their original `1.0x` visual size while still receiving full Level 80 combat stat scaling. Hostile monsters, including enemies killed for reputation, are resized normally.
 
-### 6. Custom Creature Rank Overrides & Dynamic Overworld Promotion
+### 5. Custom Creature Rank Overrides & Dynamic Overworld Promotion
 
-Many Vanilla optional bosses and mini-bosses were originally flagged by Blizzard as standard Elites (`rank = 1`) rather than Dungeon Bosses in `creature_template`. Beyond fixing individual bosses, the module now provides full rank override control and a live **Dynamic Overworld Promotion** system to turn any open world zone, enemy cities, camps, caves or whatever places with high density ... into a makeshift dungeon or raid without modifying your SQL database.
+Many Vanilla optional bosses and mini-bosses were originally flagged by Blizzard as standard Elites (`rank = 1`) rather than Dungeon Bosses in `creature_template`. Beyond fixing individual bosses, the module provides full rank override control and a live **Dynamic Overworld Promotion** system to turn any open world zone, enemy city, camp, cave, or high-density area into a makeshift dungeon or raid without modifying your SQL database.
 
 #### Per-Creature Rank Overrides (`ForceCreatureRanks` & `ForceBossCreatures`)
-* **`GlobalScaling.ForceCreatureRanks`**: Explicitly assign any creature Entry ID to a specific scaling rank across Overworld, Dungeons, and Raids (`"EntryID Rank, ..."`), supporting ranks `0` (Normal / Trash), `1` (Elite / Commander), `2` (RareElite / BossNonSkull), `3` (Boss / BossSkull), `4` (Rare), and `5` (Trigger).
-* **`GlobalScaling.ForceBossCreatures`**: Fully retained for backwards compatibility automatically promotes listed Entry IDs to **BossNonSkull** (Level 83) with boss stat multipliers and boss visual scale. Entries defined in `ForceCreatureRanks` take priority.
-* **Live In-Game Override**: Target any creature and run `.gscaling setrank <0-4|normal|elite|rareelite|boss|rare|reset>` to dynamically change its scaling rank on the fly.
+- **`GlobalScaling.ForceCreatureRanks`**: Explicitly assign any creature Entry ID to a specific scaling rank across Overworld, Dungeons, and Raids (`"EntryID Rank, ..."`), supporting ranks `0` (Normal / Trash), `1` (Elite / Commander), `2` (RareElite / BossNonSkull), `3` (Boss / BossSkull), `4` (Rare), and `5` (Trigger).
+- **`GlobalScaling.ForceBossCreatures`**: Retained for backwards compatibility to promote listed optional dungeon bosses/mini-bosses (`BossNonSkull` / Level 83 with boss stat multipliers). Entries defined in `ForceCreatureRanks` take priority.
+- **Live In-Game Override**: Target any creature and run `.gscaling setrank <0-4|normal|elite|rareelite|boss|rare|reset>` to dynamically change its scaling rank on the fly.
 
 #### Dynamic Overworld Rank Promotion (Improvised Overworld Dungeons & Raids)
 Turn any Overworld area into a high-stakes dungeon or raid dynamically via config (`GlobalScaling.Overworld.DynamicRank.*`) or live GM commands:
-* **Two Independent Promotion Tiers**:
-  * **Trash → Elite (`PromoteNormalToElite`)**: Promotes Normal (`0`) creatures to Elite (`1`) and Rare (`4`) creatures to RareElite (`2`).
-  * **Elite → Boss (`PromoteEliteToBoss`)**: Promotes Elite (`1`) and RareElite (`2`) creatures to Skull Boss (`3`).
-  * **Combined Mode (`both`)**: Regular mobs become Elites and existing Elites become Bosses in the same zone creating an instant improvised Overworld raid.
-* **Strict Safeguards**:
-  * **Promotion-Only (No Downgrades & No Chaining)**: Higher-ranked creatures (such as existing World Bosses or Faction Leaders) are never downgraded, and Normal mobs never chain-jump straight from Normal to Boss.
-  * **Bug-Free Exclusions**: Triggers, invisible/non-selectable/non-attackable utility NPCs, critters, and player-owned pets are strictly excluded. Dungeons and Raids are unaffected by default (`AffectInstances = 0`).
-  * **Optional Capital City Raids (`AffectCityNPCs`)**: City and faction NPCs (guards, civilians, vendors, faction officers) are excluded by default (`0`), but can be enabled in the config or live via `.gscaling promote city on` to turn enemy towns and capitals into improvised raids.
-* **Synchronized Visual Scaling & Live Portrait Frames (`VisualRankUpdate.Enable = 1`):** Promoted creatures automatically inherit the matching `SizeOverride` visual scale for their new effective rank, and the server pushes modified `SMSG_CREATURE_QUERY_RESPONSE` packets to nearby players so gold Elite dragons, silver Rare dragons, and Boss skulls (`??`) update in-game with zero client patches or SQL changes. *(Note: Re-targeting a creature may be needed if it was already selected during a live command; because WotLK 3.3.5a caches rank per `Entry ID`, nearby creatures sharing the same Entry temporarily share the frame until reverted.)*
+- **Two Independent Promotion Tiers**:
+  - **Trash → Elite (`PromoteNormalToElite`)**: Promotes Normal (`0`) creatures to Elite (`1`) and Rare (`4`) creatures to RareElite (`2`).
+  - **Elite → Boss (`PromoteEliteToBoss`)**: Promotes Elite (`1`) and RareElite (`2`) creatures to Skull Boss (`3`).
+  - **Combined Mode (`both`)**: Regular mobs become Elites and existing Elites become Bosses in the same zone, creating an instant improvised Overworld raid.
+- **Strict Safeguards**:
+  - **Promotion-Only (No Downgrades & No Chaining)**: Higher-ranked creatures (such as existing World Bosses or Faction Leaders) are not downgraded, and Normal mobs do not chain-jump straight from Normal to Boss.
+  - **Safe Exclusions**: Triggers, invisible/non-selectable/non-attackable utility NPCs, critters, and player-owned pets are strictly excluded. Dungeons and Raids are unaffected by default (`AffectDungeons = 0` and `AffectRaids = 0`).
+  - **Optional Capital City Raids (`AffectCityNPCs`)**: City and faction NPCs (guards, civilians, vendors, faction officers) are excluded by default (`0`), but can be enabled in the config or live via `.gscaling promote city on` to turn enemy towns and capitals into improvised raids.
+- **Synchronized Visual Scaling & Live Portrait Frames (`VisualRankUpdate.Enable = 1`):** Promoted creatures automatically inherit the matching `SizeOverride` visual scale for their new effective rank, and the server pushes modified `SMSG_CREATURE_QUERY_RESPONSE` packets to nearby players so gold Elite dragons, silver Rare dragons, and Boss skulls (`??`) update in-game with no client patches or SQL changes. *(Note: Re-targeting a creature may be needed if it was already selected during a live command; because WotLK 3.3.5a caches rank per `Entry ID`, nearby creatures sharing the same Entry temporarily share the frame until reverted.)*
 
-### 7. Dynamic Level Tracking (`FollowPlayer` & `FollowInstanceLeader`)
+### 6. Dynamic Level Tracking (`FollowPlayer` & `FollowInstanceLeader`)
 
 By default, `mod-global-scaling` scales enemies to fixed target levels (`GlobalScaling.BaseLevel`, `Dungeon.BaseLevel`, and `Raid.BaseLevel`). If you want enemies to dynamically match your level as you progress, the module provides **two complementary tracking modes** designed to stay safe on solo and Playerbot servers:
 
 1. **`FollowPlayer` (Overworld & Solo Named Tracking):** Tracks **one single named character** via lightweight login, logout, and level-up hooks. Prevents conflicting zone rescans from other players or roaming Playerbots.
-2. **`FollowInstanceLeader` (Dungeons & Raids — Per-Instance Leader Tracking):** Tracks the **group/raid leader's level** inside each isolated dungeon or raid `InstanceId` (or your own level if running solo) no character name list required.
+2. **`FollowInstanceLeader` (Dungeons & Raids — Per-Instance Leader Tracking):** Tracks the **group/raid leader's level** inside each isolated dungeon or raid `InstanceId` (or your own level if running solo)—no character name list required.
 
 ---
 
-### 1. Follow Named Player (`FollowPlayer`)
-- **Automatic Override:** While a listed character is online, their current level overrides `GlobalScaling.BaseLevel` (and instance base levels if enabled). You do not need to set `BaseLevel = 0` fixed levels remain ready as a fallback. *(Entries in `CustomCreatures` with `BaseLevel > 0` always keep their custom level.)*
+#### 1. Follow Named Player (`FollowPlayer`)
+- **Automatic Override:** While a listed character is online, their current level overrides `GlobalScaling.BaseLevel` (and instance base levels if enabled). You do not need to set `BaseLevel = 0`—fixed levels remain ready as a fallback. *(Entries in `CustomCreatures` with `BaseLevel > 0` keep their custom level.)*
 - **Multi-Alt Handoff:** List multiple character names in `GlobalScaling.FollowPlayer.Names` (e.g., `"Arthas, Thrall"`). The first listed character to log in becomes the active reference; on logout, tracking hands off to another listed character if online.
 - **Playerbot-Safe Proximity Mode (`OnlyAroundPlayer = 1`):** In the Overworld, scaling only applies to creatures on the same map within `Radius` yards of the tracked player, keeping roaming low-level Playerbots safe in distant zones.
-- **Clean Revert on Exit or Respawn:** Once the tracked player moves past `Radius + 50 yd` (out of combat) or logs out with `OfflineFallback = 0`, scaled mobs including mobs that respawn in place revert cleanly to their cached native level, stats, size, and portrait frame.
+- **Clean Revert on Exit or Respawn:** Once the tracked player moves past `Radius + 50 yd` (out of combat) or logs out with `OfflineFallback = 0`, scaled mobs—including mobs that respawn in place—revert cleanly to their cached native level, stats, size, and portrait frame.
 
 | Option | Default | Description |
 | :--- | :--- | :--- |
@@ -144,15 +140,15 @@ By default, `mod-global-scaling` scales enemies to fixed target levels (`GlobalS
 | `GlobalScaling.FollowPlayer.AffectRaids` | `0` | Apply the tracked player's level to Raids (leave `0` to keep Raids at `Raid.BaseLevel`). |
 | `GlobalScaling.FollowPlayer.OnlyAroundPlayer` | `0` | Overworld only. Restricts scaling to creatures around the tracked player so distant Playerbots stay safe. |
 | `GlobalScaling.FollowPlayer.Radius` | `200.0` | Scaling radius in yards (clamped `20`–`1000`) when `OnlyAroundPlayer = 1` (includes a `+50 yd` out-of-combat revert buffer). |
-| `GlobalScaling.FollowPlayer.OfflineFallback` | `1` | Behavior when no listed player is online: `1` = fall back to fixed `BaseLevel`, `0` = pause scaling and revert mobs to native stats. |
+| `GlobalScaling.FollowPlayer.OfflineFallback` | `1` | Behavior when no listed player is currently online: `1` = fall back to fixed `BaseLevel`, `0` = pause scaling and revert mobs to native stats. |
 
-> **Tip for Leveling:** The default stat multipliers in `mod_global_scaling.conf.dist` are calibrated for Level 80 Tier 10 / ICC 25HM gear. If you use `FollowPlayer` while leveling in green/blue gear, consider lowering your Overworld and Instance multipliers to match your preferred difficulty.
-> 
+> **Tip for Leveling:** The default stat multipliers in `mod_global_scaling.conf.dist` are calibrated for Level 80 Tier 10 / ICC 25HM gear. If you use `FollowPlayer` or `FollowInstanceLeader` while leveling in green/blue gear, consider lowering your Overworld and Instance multipliers to match your preferred difficulty.
+
 ---
 
-### 2. Follow Instance Leader (`FollowInstanceLeader`)
+#### 2. Follow Instance Leader (`FollowInstanceLeader`)
 - **Isolated Per Instance:** Because every dungeon and raid runs on its own `InstanceId`, multiple groups of different levels can run instances simultaneously without name lists or cross-group conflicts.
-- **Wipe & Leader-Swap Safe:** The resolved leader level is cached per `InstanceId` (so releasing spirit after a wipe never resets the raid to Level 80) and updates automatically on leader changes (`/promote`) or level-ups inside the instance.
+- **Wipe & Leader-Swap Safe:** The resolved leader level is cached per `InstanceId` (so releasing spirit after a wipe does not reset the raid to Level 80) and updates automatically on leader changes (`/promote`) or level-ups inside the instance.
 - **Solo Friendly:** If you enter an instance ungrouped, the module uses your own level.
 
 | Option | Default | Description |
@@ -162,17 +158,16 @@ By default, `mod-global-scaling` scales enemies to fixed target levels (`GlobalS
 | `GlobalScaling.FollowInstanceLeader.AffectRaids` | `1` | Apply the raid leader's level inside Raid instances. |
 | `GlobalScaling.FollowInstanceLeader.PriorityOverNamed` | `1` | When both modes apply to an instance: `1` = Instance leader takes priority over `FollowPlayer.Names`; `0` = Online named player takes priority first. |
 
-
 ---
 
-### Upward-Only Scaling & Clean Revert Safeguard (No Level Downgrading)
+#### Upward-Only Scaling & Clean Revert Safeguard (No Level Downgrading)
 
-By design, `mod-global-scaling` **only scales creatures upward or cleanly reverts them to their cached native stats** it never downgrades a creature below its native `SpawnLevel`.
+By design, `mod-global-scaling` **only scales creatures upward or cleanly reverts them to their cached native stats**—it does not downgrade a creature below its native `SpawnLevel`.
 
 - **Higher-level zones stay dangerous:** If your tracked character is Level 25 and enters a Level 50 zone, those enemies remain Level 50 rather than scaling down to 25.
 - **Re-scaling downward between two scaled levels works safely:** If a native Level 10 mob was previously scaled to Level 80 and you switch to `.gscaling follow me` on a Level 25 character, it cleanly recalculates from its cached native Level 10 baseline up to Level 25 (never below Level 10).
-- **Why downgrading is intentionally excluded:** WotLK 3.3.5a's exponential stat curves, flat DBC spell `BasePoints`, aggro radius, and scripted high-level boss mechanics are not symmetrical in reverse. Forcing high-level creatures below their native level introduces broken stat caches, stuck base stats after disabling the module, and erratic spell damage a dedicated `creature_classlevelstats`-based module is better suited for Chromie-Time-style downscaling.
- 
+- **Why downgrading is intentionally excluded:** WotLK 3.3.5a's flat DBC spell `BasePoints`, aggro radii, and scripted high-level boss mechanics do not scale symmetrically in reverse, and forcing creatures below their native level risks broken stat caches or stuck stats if disabled.
+
 ---
 
 ## 🛠️ In-Game Commands (`.gscaling`)
@@ -181,7 +176,7 @@ All module commands are grouped under `.gscaling`:
 
 | Command | Security Level | Description |
 | :--- | :--- | :--- |
-| `.gscaling info` | Player | Displays current module status, fixed base levels, `FollowPlayer` and `FollowInstanceLeader` states, elemental armor-bypass compensation multipliers, and Dynamic Overworld Rank promotion flags. |
+| `.gscaling info` | Player | Displays current module status, fixed base levels, `FollowPlayer` and `FollowInstanceLeader` states, scaling engine (`CreatureBaseStats`), elemental armor-bypass compensation multipliers, and Dynamic Overworld Rank promotion flags. |
 | `.gscaling status` | Player | Inspects the currently targeted creature: native vs. effective rank, rank source, active `[FOLLOW]` / `[LEADER]` / `[CUSTOM MOB]` / `[ELEMENTAL MELEE]` tags, multipliers, and final stats. |
 | `.gscaling promote status` | Player | Displays global Overworld promotion settings and lists all active dynamic promoted areas with coordinates and radii. |
 | `.gscaling toggle` | Administrator | Toggles Global Scaling ON or OFF live and refreshes nearby creatures (or the entire instance), cleanly reverting stats and visual portraits when disabled. |
@@ -223,7 +218,7 @@ All module commands are grouped under `.gscaling`:
 ## 🖼️ Showcase
 
 <details>
-<summary><b>Click to view in-game screenshots </b></summary>
+<summary><b>Click to view in-game screenshots</b></summary>
 
 <br>
 
@@ -249,39 +244,46 @@ All module commands are grouped under `.gscaling`:
 <img width="4096" height="2009" alt="titreaaAAAAAAAAAAa" src="https://github.com/user-attachments/assets/a64d9a60-13ce-4ab5-96cb-85a88195f3e3" />
 </details>
 
-
 ---
 
-## ⚙️ Installation
+## ⚙️ Installation & Upgrading
 
+### Fresh Installation
 1. Clone or copy the `mod-global-scaling` folder into your AzerothCore `modules/` directory:
    ```bash
    cd /path/to/azerothcore-wotlk/modules
-   git clone <your-repo-url> mod-global-scaling
+   git clone [https://github.com/mama128/mod-global-scaling.git](https://github.com/mama128/mod-global-scaling.git) mod-global-scaling
    ```
 2. Re-run **CMake** and compile your AzerothCore solution.
 3. Copy `mod_global_scaling.conf.dist` to your server's `configs/modules/` directory and rename it to `mod_global_scaling.conf`.
 4. Start `worldserver` and customize `mod_global_scaling.conf` to fit your server's balance preferences.
+
+### Upgrading from `v1.x` to `v2.0.0`
+Because `v2.0.0` migrates from exponential stat curves to `CreatureBaseStats` (removing `MinNativeLevel`, `CatchUp.*`, and legacy `Exponent.*.{HP|Mana|Damage|Armor}` keys while recalibrating Vanilla/TBC instance multipliers), copy a fresh `mod_global_scaling.conf.dist` over your active `configs/modules/mod_global_scaling.conf` and re-apply any personal overrides afterward.
 
 ---
 
 ## Troubleshooting & FAQ
 
 ### Enemy-Summoned Pets & Minions (High Ability Damage)
-* **The Issue:** A tiny handful of low-level NPCs summon true "pet" units (such as the Westfall Murloc's summoned *Crawler* pet) whose special abilities are hardcoded in the DBC to scale off **Attack Power (AP)** or **Spell Power (SP)**. Because non-player creatures in WoW do not natively build SP/AP gear stats and native AP is preserved to prevent poison/ability double-dipping their pet specific spells may hit for rather high values even though their health and white melee hits scale properly. *(Note: This only affects true pet-type summons, not standard boss adds).*
-* **The Fix:** Boost the pet's `Spell` or `Damage` multiplier directly in `GlobalScaling.CustomCreatures` (or target its specific ability via `GlobalScaling.CustomDamageSpells`).
+- **The Issue:** A tiny handful of low-level NPCs summon true "pet" units (such as the Westfall Murloc's summoned *Crawler* pet) whose special abilities are hardcoded in the DBC to scale off **Attack Power (AP)** or **Spell Power (SP)**. Because non-player creatures in WoW do not natively build SP/AP gear stats and native AP is preserved to prevent poison/ability double-dipping, their pet-specific spells may hit for rather high values even though their health and white melee hits scale properly. *(Note: This only affects true pet-type summons, not standard boss adds).*
+- **The Fix:** Tune the pet's `Spell` or `Damage` multiplier directly in `GlobalScaling.CustomCreatures` (or target its specific ability via `GlobalScaling.CustomDamageSpells`).
 
-### Console Warning: `Missing property GlobalScaling... in config file`**
-  Make sure you copied any newly added configuration lines (`GlobalScaling.ForceBossCreatures` and `GlobalScaling.SizeOverride.AffectFriendlyNPCs`) into your active **`configs/modules/mod_global_scaling.conf`** file inside your build directory (not just `mod_global_scaling.conf.dist` in the source folder).
-### How do I check which multipliers a mob is using in-game?**
-  Select the creature and type `.gscaling status`. It will display both its Master Entry (`creature->GetEntry()`) and Difficulty Entry (`cInfo->Entry`), its active environment (`Overworld`, `Dungeon`, `Raid`, or `[CUSTOM MOB]`), and its final calculated multipliers.
-### Why do creatures on the Isle of Quel'Danas have lower health compared to the rest of TBC, and how do I fix it?
-  Due to internal DBC/level scaling differences, outdoor mobs on Quel'Danas may scale slightly behind standard Outland zones. If you increase the global TBC exponent (`Exponent.TBC.HP`) to fix Quel'Danas, it will make the rest of TBC too difficult. Instead, target Quel'Danas mobs specifically by adding their Entry IDs to **`GlobalScaling.CustomCreatures`** with a slightly higher HP multiplier (e.g., `1.4`) to bring them up to ~11k HP without affecting the rest of the expansion:
-  ```ini
-  GlobalScaling.CustomCreatures = "QUELDANAS_MOB_ENTRY 80 1.4 1.0 1.0 1.0 1.0 1.0 1.0 1.0 1.0"
- ```
-### How do I reload changes made to `mod_global_scaling.conf` without restarting the server?**
-  Run `.reload config` followed by `.gscaling update` in-game to immediately apply your new multipliers and visual sizes to all nearby creatures.
+### Console Warning: `Missing property GlobalScaling... in config file`
+Make sure you replaced or updated your active **`configs/modules/mod_global_scaling.conf`** file inside your build directory (not just `mod_global_scaling.conf.dist` in the source folder) with all current keys (`GlobalScaling.FollowInstanceLeader.*`, `GlobalScaling.ForceBossCreatures`, `GlobalScaling.SizeOverride.AffectFriendlyNPCs`, etc.).
+
+### How do I check which multipliers a mob is using in-game?
+Select the creature and type `.gscaling status`. It displays both its Master Entry (`creature->GetEntry()`) and Difficulty Entry (`cInfo->Entry`), its active environment (`Overworld`, `Dungeon`, `Raid`, or `[CUSTOM MOB]`), and its final calculated multipliers.
+
+### Why do certain creatures (e.g., on the Isle of Quel'Danas) have slightly different health compared to nearby zones, and how do I adjust them?
+Some specific NPCs have custom `creature_template.HealthModifier` values in the database. Rather than altering global expansion multipliers, target those specific NPCs by adding their Entry IDs to **`GlobalScaling.CustomCreatures`**:
+```ini
+# Format: "EntryID BaseLvl HP Mana Dmg Spell Armor Res Gold Heal DoT"
+GlobalScaling.CustomCreatures = "QUELDANAS_MOB_ENTRY 80 1.3 1.0 1.0 1.0 1.0 1.0 1.0 1.0 1.0"
+```
+
+### How do I reload changes made to `mod_global_scaling.conf` without restarting the server?
+Run `.reload config` followed by `.gscaling update` in-game to immediately apply your new multipliers and visual sizes to all nearby creatures.
 
 ### Why do certain bosses (e.g., Noxxion, Lord Incendius, Pandemonius) deal massive melee auto-attack damage?
 
@@ -290,11 +292,11 @@ Specific bosses deal 2.5x to 3x more melee damage than other bosses in the same 
 
 **Cause:**
 In AzerothCore (`creature_template.dmgschool != 0`), a few elemental bosses deal pure elemental damage (Nature, Fire, Frost, or Shadow) on their melee auto-attacks instead of physical damage (`SPELL_SCHOOL_NORMAL`).
-* Standard physical bosses have their auto-attacks mitigated by **~65% to 70%** against a level 80 tank's armor, so instance `Damage` multipliers are calibrated higher to compensate for armor reduction.
-* Elemental melee auto-attacks **completely bypass armor (0% physical mitigation)**. When they inherit the standard instance `Damage` multiplier, the tank takes the raw unmitigated value on every swing.
+- Standard physical bosses have their auto-attacks mitigated by **~65% to 70%** against a Level 80 tank's armor, so instance `Damage` multipliers are calibrated higher to compensate for armor reduction.
+- Elemental melee auto-attacks **completely bypass armor (0% physical mitigation)**. When they inherit the standard instance `Damage` multiplier, the tank takes the raw unmitigated value on every swing.
 
 **Solution:**
-As of the latest update, **`GlobalScaling.ElementalMeleeMult`** (default `0.38`) automatically compensates elemental melee auto-attacks across all instances and the Overworld without any manual setup. For specific iconic bosses where you want exact custom tuning (overriding the global `ElementalMeleeMult` automatically), you can still assign them dedicated values in `GlobalScaling.CustomCreatures`:
+**`GlobalScaling.ElementalMeleeMult`** (default `0.38`) automatically compensates elemental melee auto-attacks across all instances and the Overworld without any manual setup. For specific iconic bosses where you want exact custom tuning (overriding the global `ElementalMeleeMult` automatically), you can still assign them dedicated values in `GlobalScaling.CustomCreatures`:
 
 ```ini
 # Format: "EntryID BaseLvl HP Mana Dmg Spell Armor Res Gold Heal DoT"
@@ -303,5 +305,5 @@ As of the latest update, **`GlobalScaling.ElementalMeleeMult`** (default `0.38`)
 GlobalScaling.CustomCreatures = "13282 83 19.0 7.0 12.0 5.5 1.0 1.0 2.0 5.5 3.0,9017 83 17.0 7.0 10.5 4.5 1.0 1.0 2.0 4.5 2.6,9816 83 16.0 7.0 9.5 4.0 1.0 1.0 2.0 4.0 2.5,13280 83 16.0 7.0 10.0 4.0 1.0 1.0 2.0 4.0 2.5,12056 83 85.0 5.5 7.5 2.5 1.0 1.0 2.5 2.5 1.8,15299 83 55.0 5.5 6.5 2.0 1.0 1.0 2.5 2.0 1.5,18341 83 12.0 7.0 2.8 3.0 1.0 1.0 2.0 3.0 2.0,20604 83 9.0 7.0 2.6 3.0 1.0 1.0 2.0 3.0 2.0,21216 83 16.0 1.5 2.2 2.0 1.0 1.0 2.5 2.0 1.5"
 ```
 
-### Disclaimer, How much of this module was AI made? 
-I'm not gonna kick around the bush, 98-99% was AI made, I mostly did correction, add some things here and there, prompt my numerous proposition and spend weeks trying every aspect of the game I would come across to test before putting it online. A friend IRL enjoy this mod so i decide to share but i know many won't accept something that much AI made.
+### Disclaimer: How much of this module was AI made?
+I'm not gonna beat around the bush—98–99% was AI-made. I mostly did corrections, added features here and there, prompted my numerous ideas, and spent weeks testing every aspect of the game I came across before putting it online. A friend IRL enjoys this mod, so I decided to share it, knowing many won't accept something that AI-made.
