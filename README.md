@@ -275,11 +275,16 @@ Make sure you replaced or updated your active **`configs/modules/mod_global_scal
 ### How do I check which multipliers a mob is using in-game?
 Select the creature and type `.gscaling status`. It displays both its Master Entry (`creature->GetEntry()`) and Difficulty Entry (`cInfo->Entry`), its active environment (`Overworld`, `Dungeon`, `Raid`, or `[CUSTOM MOB]`), and its final calculated multipliers.
 
-### Why do certain creatures (e.g., on the Isle of Quel'Danas) have slightly different health compared to nearby zones, and how do I adjust them?
-Some specific NPCs have custom `creature_template.HealthModifier` values in the database. Rather than altering global expansion multipliers, target those specific NPCs by adding their Entry IDs to **`GlobalScaling.CustomCreatures`**:
+### Why don't all Level 80 non-elite enemies have the standard ~12,600 HP?
+Because `mod-global-scaling` scales directly from AzerothCore's `creature_classlevelstats` table while preserving Blizzard's native creature templates, non-elite health at Level 80 varies intentionally for two main reasons:
+- **Creature Class (`unit_class`):** Standard melee-class non-elite mobs typically sit around **~12,600 HP** at Level 80, whereas **Mage-class** enemies natively have a smaller health pool—generally around **~10,100 HP**—to balance their mana pool and spellcasting.
+- **Native Archetype Bonuses (`HealthModifier`):** Certain creature types, such as Vanilla bears and other naturally tougher archetypes, carry a specific health bonus in Blizzard's database that the module preserves on top of the baseline (even after normalizing Vanilla's Lv 20–60 drift).
+
+If you still want to fine-tune a specific NPC's health without affecting global multipliers, you can override it by Entry ID in **`GlobalScaling.CustomCreatures`**:
 ```ini
 # Format: "EntryID BaseLvl HP Mana Dmg Spell Armor Res Gold Heal DoT"
-GlobalScaling.CustomCreatures = "QUELDANAS_MOB_ENTRY 80 1.3 1.0 1.0 1.0 1.0 1.0 1.0 1.0 1.0"
+GlobalScaling.CustomCreatures = "MOB_ENTRY 80 1.2 1.0 1.0 1.0 1.0 1.0 1.0 1.0 1.0"
+
 ```
 
 ### How do I reload changes made to `mod_global_scaling.conf` without restarting the server?
