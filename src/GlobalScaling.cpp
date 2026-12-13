@@ -36,6 +36,7 @@
 #include "GossipDef.h"
 #include <cstring>
 #include "LootMgr.h"
+#include <memory>
 
 using namespace Acore::ChatCommands;
 
@@ -2323,7 +2324,7 @@ namespace GlobalScaleConfig
         if (!damageOnly && !isTrigger)
         {
             float targetScale = baseStats.OriginalScale * scaleMult;
-            if (std::abs(creature->GetFloatValue(OBJECT_FIELD_SCALE_X) - targetScale) > 0.001f)
+            if (targetScale > 0.0f && std::abs(creature->GetFloatValue(OBJECT_FIELD_SCALE_X) - targetScale) > 0.0001f)
             {
                 creature->SetObjectScale(targetScale);
             }
@@ -2550,7 +2551,10 @@ namespace GlobalScaleConfig
                         if (visualEnabled && visualOverridden) {
                             SyncVisualRankToNearbyPlayers(creature, cachedVisualRank, cachedVisualFlags, false);
                         }
-
+						if (!creature->IsTrigger())
+                        {
+                            ApplyScalingToCreature(creature, false, false);
+                        }
                         if (creature->IsInCombat()) {
                             ApplyScalingToCreature(creature, true);
                         } else if (!IsPlayerOwnedOrControlled(creature) && creature->IsAlive() && !creature->isDead()) {
@@ -2667,6 +2671,46 @@ void Global_Scaling_CreatureScript::OnCreatureAddWorld(Creature* creature)
             }
         }
     ), creature->m_Events.CalculateTime(delay));
+
+    // Watches until the creature is attackable (up to ~12s) and applies full rank scaling
+    // (HP, mana, scale, visual rank) once ready without double-scaling base stats.
+    auto syncScaledRankWhenAttackable = std::make_shared<std::function<void(uint32)>>();
+    *syncScaledRankWhenAttackable = [creature, guid, syncScaledRankWhenAttackable](uint32 attempt)
+    {
+        if (!creature || !creature->IsInWorld() || !creature->IsAlive() || creature->isDead())
+            return;
+
+        Map* map = creature->FindMap();
+        CreatureTemplate const* cInfo = creature->GetCreatureTemplate();
+        if (!map || !cInfo || creature->IsCritter() || GlobalScaleConfig::IsPlayerOwnedOrControlled(creature))
+            return;
+
+        uint32 flags = creature->GetUInt32Value(UNIT_FIELD_FLAGS);
+        bool stillLocked = ((flags & (UNIT_FLAG_NON_ATTACKABLE | UNIT_FLAG_NOT_SELECTABLE)) != 0);
+
+        if (stillLocked && attempt < 24)
+        {
+            creature->m_Events.AddEvent(new GlobalScalingBasicEvent(
+                [syncScaledRankWhenAttackable, attempt]()
+                {
+                    (*syncScaledRankWhenAttackable)(attempt + 1);
+                }
+            ), creature->m_Events.CalculateTime(500));
+            return;
+        }
+
+        // ApplyScalingToCreature computes from cached native baseStats (OriginalMaxHealth,
+        // OriginalMaxMana, OriginalScale), avoiding double-scaling while updating rank/HP/mana/scale.
+        GlobalScaleConfig::ApplyScalingToCreature(creature, false, true);
+        GlobalScaleConfig::SchedulePeriodicCheck(creature);
+    };
+
+    creature->m_Events.AddEvent(new GlobalScalingBasicEvent(
+        [syncScaledRankWhenAttackable]()
+        {
+            (*syncScaledRankWhenAttackable)(0);
+        }
+    ), creature->m_Events.CalculateTime(500));
 }
 
 void Global_Scaling_CreatureScript::OnCreatureRemoveWorld(Creature* creature)
@@ -3993,9 +4037,9 @@ void Global_Scaling_UnitScript::OnUnitEnterCombat(Unit* unit, Unit*)
     }
 
     if ((isEnabled && (!isScaled || revisionChanged || instanceLeaderChanged)) || (!isEnabled && isScaled)) {
-        GlobalScaleConfig::ApplyScalingToCreature(creature, false);
+        GlobalScaleConfig::ApplyScalingToCreature(creature, false, true);
     } else if (isEnabled && isScaled) {
-        GlobalScaleConfig::ApplyScalingToCreature(creature, true);
+        GlobalScaleConfig::ApplyScalingToCreature(creature, false, true);
     }
 
     GlobalScaleConfig::SchedulePeriodicCheck(creature);
