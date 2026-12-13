@@ -194,7 +194,6 @@ namespace GlobalScaleConfig
     uint32 RaidBaseLevel = 80;
     uint32 InstanceScalingDelay = 1000;
     uint32 PeriodicCheckInterval = 1000;
-    uint32 MinNativeLevel = 18;
     float UpdateDistance = 150.0f;
 
     // Follow-Player configuration (solo/named-player level tracking)
@@ -213,15 +212,6 @@ namespace GlobalScaleConfig
     bool FollowInstanceLeaderAffectDungeons = true;
     bool FollowInstanceLeaderAffectRaids = true;
     bool FollowInstanceLeaderPriorityOverNamed = true;
-
-    bool CatchUpEnable = true;
-    bool CatchUpAffectInstances = false;
-    uint32 CatchUpVanillaMinLevel = 14;
-    uint32 CatchUpVanillaMaxLevel = 60;
-    float CatchUpVanillaMaxBonus = 1.8f;
-    uint32 CatchUpTBCMinLevel = 58;
-    uint32 CatchUpTBCMaxLevel = 70;
-    float CatchUpTBCMaxBonus = 1.45f;
 
     // Dynamic Overworld Rank Promotion & Visual Portrait settings
     bool VisualRankUpdateEnable = true;
@@ -340,7 +330,7 @@ namespace GlobalScaleConfig
     std::unordered_set<uint64> scaledCreatures;
     std::unordered_set<uint64> activePeriodicChecks;
     std::unordered_map<uint64, CachedBaseStats> creatureBaseStatsCache;
-	// Clean per-entry native stat reference (protected by CacheMutex)
+    // Clean per-entry native stat reference (protected by CacheMutex)
     std::unordered_map<uint32, CachedBaseStats> templateNativeStatsCache;
 
     // Must be called ONLY while holding unique_lock<shared_mutex> on CacheMutex
@@ -484,6 +474,138 @@ namespace GlobalScaleConfig
         }
 
         return baseStats;
+    }
+
+    struct BaseStatsRatios
+    {
+        float HP = 1.0f;
+        float Mana = 1.0f;
+        float Damage = 1.0f;
+        float Armor = 1.0f;
+        float Spell = 1.0f;
+        float DoT = 1.0f;
+        float Heal = 1.0f;
+    };
+
+    uint32 GetTargetExpansionForLevel(uint32 targetLevel, uint32 nativeExp)
+    {
+        uint32 levelExp = 0;
+        if (targetLevel >= 71)
+            levelExp = 2;
+        else if (targetLevel >= 61)
+            levelExp = 1;
+
+        // Upward-only: never project a TBC/WotLK creature onto an earlier expansion table
+        return std::min<uint32>(2u, std::max<uint32>(nativeExp, levelExp));
+    }
+
+    CreatureBaseStats const* GetSafeCreatureBaseStats(uint32 level, uint8 unitClass, uint32& outLookupLevel)
+    {
+        uint32 clamped = std::clamp<uint32>(level, 1u, 83u);
+        for (uint32 l = clamped; l >= 1; --l)
+        {
+            if (CreatureBaseStats const* stats = sObjectMgr->GetCreatureBaseStats(static_cast<uint8>(l), unitClass))
+            {
+                outLookupLevel = l;
+                return stats;
+            }
+            if (unitClass != CLASS_WARRIOR)
+            {
+                if (CreatureBaseStats const* fallback = sObjectMgr->GetCreatureBaseStats(static_cast<uint8>(l), CLASS_WARRIOR))
+                {
+                    outLookupLevel = l;
+                    return fallback;
+                }
+            }
+        }
+        outLookupLevel = clamped;
+        return nullptr;
+    }
+
+    BaseStatsRatios ComputeClassLevelStatsRatios(Creature const* creature, CreatureTemplate const* cInfo, uint32 nativeLevel, uint32 targetLevel, StatExponents const& spellExps)
+    {
+        BaseStatsRatios ratios;
+        if (!creature || !cInfo)
+            return ratios;
+
+        uint32 safeNativeLvl = std::max<uint32>(1u, nativeLevel);
+        uint32 safeTargetLvl = std::max<uint32>(safeNativeLvl, targetLevel);
+
+        uint32 nativeExp = std::min<uint32>(cInfo->expansion, 2u);
+        uint32 targetExp = GetTargetExpansionForLevel(safeTargetLvl, nativeExp);
+
+        // Native Level 80+ WotLK mobs stay at exact 1.0x intrinsic ratios
+        if (safeTargetLvl == safeNativeLvl && targetExp == nativeExp)
+            return ratios;
+
+        uint32 nativeLookupLvl = safeNativeLvl;
+        uint32 targetLookupLvl = safeTargetLvl;
+        CreatureBaseStats const* nativeStats = GetSafeCreatureBaseStats(safeNativeLvl, cInfo->unit_class, nativeLookupLvl);
+        CreatureBaseStats const* targetStats = GetSafeCreatureBaseStats(safeTargetLvl, cInfo->unit_class, targetLookupLvl);
+
+        if (!nativeStats || !targetStats)
+            return ratios;
+
+        // Mild extrapolation only if BaseLevel + LevelBonus exceeds the DB max row (usually 83)
+        float overCapRatio   = (safeTargetLvl > targetLookupLvl) ? (static_cast<float>(safeTargetLvl) / static_cast<float>(targetLookupLvl)) : 1.0f;
+        float overCapHpMult  = (overCapRatio > 1.0f) ? std::pow(overCapRatio, 2.5f) : 1.0f;
+        float overCapDmgMult = (overCapRatio > 1.0f) ? std::pow(overCapRatio, 2.0f) : 1.0f;
+
+        // 1. Health
+        float nativeHP = std::max(1.0f, static_cast<float>(nativeStats->BaseHealth[nativeExp]));
+        float targetHP = std::max(1.0f, static_cast<float>(targetStats->BaseHealth[targetExp]));
+        ratios.HP = std::max(1.0f, (targetHP / nativeHP) * overCapHpMult);
+
+        // Normalize Vanilla (exp 0, Lv 21-60) creature_template.HealthModifier drift (1.025 -> 1.35)
+        // when scaling into TBC/WotLK tables (targetExp >= 1). Strictly ignores TBC/WotLK mobs
+        // (including Lv 58 Hellfire Peninsula on Map 530) and never penalizes mobs with ModHealth <= 1.0.
+        uint32 mapId = creature->FindMap() ? creature->FindMap()->GetId() : 0u;
+        bool isTbcOrWotlkOverworld = (mapId == 530u || mapId == 571u);
+        uint32 refLvl = std::min<uint32>(std::max<uint32>(safeNativeLvl, cInfo->maxlevel), 60u);
+        if (nativeExp == 0u && targetExp >= 1u && !isTbcOrWotlkOverworld && refLvl >= 20u && cInfo->ModHealth > 1.0f)
+        {
+            uint32 lvlOffset = (refLvl > 21u) ? (refLvl - 21u) : 0u;
+            float expectedVanillaDrift = std::min(1.35f, 1.05f + 0.325f * (static_cast<float>(lvlOffset) / 35.0f));
+            float driftToRemove = std::clamp(cInfo->ModHealth, 1.0f, expectedVanillaDrift);
+            ratios.HP = std::max(1.0f, ratios.HP / driftToRemove);
+        }
+
+        // 2. Mana
+        float nativeMana = static_cast<float>(nativeStats->BaseMana);
+        float targetMana = static_cast<float>(targetStats->BaseMana);
+        if (nativeMana > 0.0f && targetMana > 0.0f)
+            ratios.Mana = std::max(1.0f, (targetMana / nativeMana) * overCapDmgMult);
+        else
+            ratios.Mana = ratios.HP;
+
+        // 3. Armor
+        float nativeArmor = std::max(1.0f, static_cast<float>(nativeStats->BaseArmor));
+        float targetArmor = std::max(1.0f, static_cast<float>(targetStats->BaseArmor));
+        ratios.Armor = std::max(1.0f, (targetArmor / nativeArmor) * overCapRatio);
+
+        // 4. Melee & Ranged Damage (BaseDamage[exp] + AttackPower contribution)
+        float attSpeed  = std::max(0.5f, static_cast<float>(creature->GetAttackTime(BASE_ATTACK)) / 1000.0f);
+        float nativeDmg = std::max(1.0f, nativeStats->BaseDamage[nativeExp] + (static_cast<float>(nativeStats->AttackPower) / 14.0f) * attSpeed);
+        float targetDmg = std::max(1.0f, targetStats->BaseDamage[targetExp] + (static_cast<float>(targetStats->AttackPower) / 14.0f) * attSpeed);
+        ratios.Damage = std::max(1.0f, (targetDmg / nativeDmg) * overCapDmgMult);
+
+        // 5. Spells, DoTs & Heals (anchored to CreatureBaseStats damage progression with Lv 5 floor)
+        float spellBaseRatio = ratios.Damage;
+        if (safeNativeLvl < 5u)
+        {
+            uint32 spLookupLvl = 5u;
+            if (CreatureBaseStats const* spNativeStats = GetSafeCreatureBaseStats(5u, cInfo->unit_class, spLookupLvl))
+            {
+                float spNativeDmg = std::max(1.0f, spNativeStats->BaseDamage[nativeExp] + (static_cast<float>(spNativeStats->AttackPower) / 14.0f) * attSpeed);
+                spellBaseRatio = std::max(1.0f, (targetDmg / spNativeDmg) * overCapDmgMult);
+            }
+        }
+
+        ratios.Spell = std::pow(spellBaseRatio, spellExps.Spell);
+        ratios.DoT   = std::pow(spellBaseRatio, spellExps.DoT);
+        ratios.Heal  = std::pow(spellBaseRatio, spellExps.Heal);
+
+        return ratios;
     }
 
     void SchedulePeriodicCheck(Creature* creature);
@@ -1002,8 +1124,8 @@ namespace GlobalScaleConfig
 
         return updatedCount;
     }
-
-    void Load(bool reload)
+	
+	void Load(bool reload)
     {
         bool configFollowEnabled = false;
         {
@@ -1020,7 +1142,6 @@ namespace GlobalScaleConfig
             RaidBaseLevel = sConfigMgr->GetOption<uint32>("GlobalScaling.Raid.BaseLevel", 80);
             InstanceScalingDelay = sConfigMgr->GetOption<uint32>("GlobalScaling.Instance.ScalingDelay", 1000);
             PeriodicCheckInterval = sConfigMgr->GetOption<uint32>("GlobalScaling.PeriodicCheckInterval", 1000);
-            MinNativeLevel = sConfigMgr->GetOption<uint32>("GlobalScaling.MinNativeLevel", 18);
             UpdateDistance = sConfigMgr->GetOption<float>("GlobalScaling.UpdateDistance", 150.0f);
 
             FollowPlayerEnable = sConfigMgr->GetOption<bool>("GlobalScaling.FollowPlayer.Enable", false);
@@ -1038,17 +1159,6 @@ namespace GlobalScaleConfig
             FollowInstanceLeaderAffectRaids = sConfigMgr->GetOption<bool>("GlobalScaling.FollowInstanceLeader.AffectRaids", true);
             FollowInstanceLeaderPriorityOverNamed = sConfigMgr->GetOption<bool>("GlobalScaling.FollowInstanceLeader.PriorityOverNamed", true);
 
-            CatchUpEnable = sConfigMgr->GetOption<bool>("GlobalScaling.CatchUp.Enable", true);
-            CatchUpAffectInstances = sConfigMgr->GetOption<bool>("GlobalScaling.CatchUp.AffectInstances", false);
-
-            CatchUpVanillaMinLevel = sConfigMgr->GetOption<uint32>("GlobalScaling.CatchUp.Vanilla.MinLevel", 14);
-            CatchUpVanillaMaxLevel = sConfigMgr->GetOption<uint32>("GlobalScaling.CatchUp.Vanilla.MaxLevel", 60);
-            CatchUpVanillaMaxBonus = sConfigMgr->GetOption<float>("GlobalScaling.CatchUp.Vanilla.MaxBonus", 1.8f);
-
-            CatchUpTBCMinLevel = sConfigMgr->GetOption<uint32>("GlobalScaling.CatchUp.TBC.MinLevel", 58);
-            CatchUpTBCMaxLevel = sConfigMgr->GetOption<uint32>("GlobalScaling.CatchUp.TBC.MaxLevel", 70);
-            CatchUpTBCMaxBonus = sConfigMgr->GetOption<float>("GlobalScaling.CatchUp.TBC.MaxBonus", 1.45f);
-
             VisualRankUpdateEnable = sConfigMgr->GetOption<bool>("GlobalScaling.VisualRankUpdate.Enable", true);
             DynamicRankEnable = sConfigMgr->GetOption<bool>("GlobalScaling.Overworld.DynamicRank.Enable", false);
             DynamicRankAffectDungeons = sConfigMgr->GetOption<bool>("GlobalScaling.Overworld.DynamicRank.AffectDungeons", false);
@@ -1063,31 +1173,19 @@ namespace GlobalScaleConfig
             SizeOverrideAffectFriendlyNPCs = sConfigMgr->GetOption<bool>("GlobalScaling.SizeOverride.AffectFriendlyNPCs", false);
 
             ExpansionExponents[0] = {
-                sConfigMgr->GetOption<float>("GlobalScaling.Exponent.Vanilla.HP", 2.05f),
-                sConfigMgr->GetOption<float>("GlobalScaling.Exponent.Vanilla.Mana", 1.70f),
-                sConfigMgr->GetOption<float>("GlobalScaling.Exponent.Vanilla.Damage", 1.76f),
-                sConfigMgr->GetOption<float>("GlobalScaling.Exponent.Vanilla.Spell", 1.60f),
-                sConfigMgr->GetOption<float>("GlobalScaling.Exponent.Vanilla.Armor", 1.55f),
-                sConfigMgr->GetOption<float>("GlobalScaling.Exponent.Vanilla.Heal", 1.60f),
-                sConfigMgr->GetOption<float>("GlobalScaling.Exponent.Vanilla.DoT", 1.60f)
+                sConfigMgr->GetOption<float>("GlobalScaling.Exponent.Vanilla.Spell", 1.20f),
+                sConfigMgr->GetOption<float>("GlobalScaling.Exponent.Vanilla.Heal", 1.20f),
+                sConfigMgr->GetOption<float>("GlobalScaling.Exponent.Vanilla.DoT", 1.20f)
             };
             ExpansionExponents[1] = {
-                sConfigMgr->GetOption<float>("GlobalScaling.Exponent.TBC.HP", 1.65f),
-                sConfigMgr->GetOption<float>("GlobalScaling.Exponent.TBC.Mana", 1.40f),
-                sConfigMgr->GetOption<float>("GlobalScaling.Exponent.TBC.Damage", 1.55f),
-                sConfigMgr->GetOption<float>("GlobalScaling.Exponent.TBC.Spell", 1.45f),
-                sConfigMgr->GetOption<float>("GlobalScaling.Exponent.TBC.Armor", 1.35f),
-                sConfigMgr->GetOption<float>("GlobalScaling.Exponent.TBC.Heal", 1.45f),
-                sConfigMgr->GetOption<float>("GlobalScaling.Exponent.TBC.DoT", 1.45f)
+                sConfigMgr->GetOption<float>("GlobalScaling.Exponent.TBC.Spell", 1.00f),
+                sConfigMgr->GetOption<float>("GlobalScaling.Exponent.TBC.Heal", 1.00f),
+                sConfigMgr->GetOption<float>("GlobalScaling.Exponent.TBC.DoT", 1.00f)
             };
             ExpansionExponents[2] = {
-                sConfigMgr->GetOption<float>("GlobalScaling.Exponent.WotLK.HP", 2.60f),
-                sConfigMgr->GetOption<float>("GlobalScaling.Exponent.WotLK.Mana", 1.80f),
-                sConfigMgr->GetOption<float>("GlobalScaling.Exponent.WotLK.Damage", 2.20f),
-                sConfigMgr->GetOption<float>("GlobalScaling.Exponent.WotLK.Spell", 2.20f),
-                sConfigMgr->GetOption<float>("GlobalScaling.Exponent.WotLK.Armor", 1.20f),
-                sConfigMgr->GetOption<float>("GlobalScaling.Exponent.WotLK.Heal", 2.20f),
-                sConfigMgr->GetOption<float>("GlobalScaling.Exponent.WotLK.DoT", 2.20f)
+                sConfigMgr->GetOption<float>("GlobalScaling.Exponent.WotLK.Spell", 1.00f),
+                sConfigMgr->GetOption<float>("GlobalScaling.Exponent.WotLK.Heal", 1.00f),
+                sConfigMgr->GetOption<float>("GlobalScaling.Exponent.WotLK.DoT", 1.00f)
             };
 
             ExcludedMaps = ParseUInt32Set(sConfigMgr->GetOption<std::string>("GlobalScaling.ExcludedMaps", ""));
@@ -1155,7 +1253,7 @@ namespace GlobalScaleConfig
             ExpansionMult[0] = {
                 sConfigMgr->GetOption<float>("GlobalScaling.Expansion.Vanilla.HP", 1.0f),
                 sConfigMgr->GetOption<float>("GlobalScaling.Expansion.Vanilla.Mana", 1.0f),
-                sConfigMgr->GetOption<float>("GlobalScaling.Expansion.Vanilla.Damage", 1.05f),
+                sConfigMgr->GetOption<float>("GlobalScaling.Expansion.Vanilla.Damage", 1.0f),
                 sConfigMgr->GetOption<float>("GlobalScaling.Expansion.Vanilla.Spell", 1.0f),
                 sConfigMgr->GetOption<float>("GlobalScaling.Expansion.Vanilla.Armor", 1.0f),
                 sConfigMgr->GetOption<float>("GlobalScaling.Expansion.Vanilla.Resistance", 1.0f),
@@ -1164,15 +1262,15 @@ namespace GlobalScaleConfig
                 sConfigMgr->GetOption<float>("GlobalScaling.Expansion.Vanilla.Heal", 1.0f)
             };
             ExpansionMult[1] = {
-                sConfigMgr->GetOption<float>("GlobalScaling.Expansion.TBC.HP", 1.05f),
+                sConfigMgr->GetOption<float>("GlobalScaling.Expansion.TBC.HP", 1.0f),
                 sConfigMgr->GetOption<float>("GlobalScaling.Expansion.TBC.Mana", 1.0f),
-                sConfigMgr->GetOption<float>("GlobalScaling.Expansion.TBC.Damage", 1.15f),
-                sConfigMgr->GetOption<float>("GlobalScaling.Expansion.TBC.Spell", 1.15f),
+                sConfigMgr->GetOption<float>("GlobalScaling.Expansion.TBC.Damage", 1.0f),
+                sConfigMgr->GetOption<float>("GlobalScaling.Expansion.TBC.Spell", 1.0f),
                 sConfigMgr->GetOption<float>("GlobalScaling.Expansion.TBC.Armor", 1.0f),
                 sConfigMgr->GetOption<float>("GlobalScaling.Expansion.TBC.Resistance", 1.0f),
                 sConfigMgr->GetOption<float>("GlobalScaling.Expansion.TBC.Gold", 1.0f),
-                sConfigMgr->GetOption<float>("GlobalScaling.Expansion.TBC.DoT", 1.15f),
-                sConfigMgr->GetOption<float>("GlobalScaling.Expansion.TBC.Heal", 1.15f)
+                sConfigMgr->GetOption<float>("GlobalScaling.Expansion.TBC.DoT", 1.0f),
+                sConfigMgr->GetOption<float>("GlobalScaling.Expansion.TBC.Heal", 1.0f)
             };
             ExpansionMult[2] = {
                 sConfigMgr->GetOption<float>("GlobalScaling.Expansion.WotLK.HP", 1.0f),
@@ -1532,15 +1630,6 @@ namespace GlobalScaleConfig
         bool isEligible = false;
         bool visualRankUpdateEnable = true;
         uint32 baseLevel = 80;
-        uint32 minNativeLevel = 18;
-        bool catchUpEnable = true;
-        bool catchUpAffectInstances = false;
-        uint32 catchUpVanillaMinLevel = 14;
-        uint32 catchUpVanillaMaxLevel = 60;
-        float catchUpVanillaMaxBonus = 1.8f;
-        uint32 catchUpTBCMinLevel = 58;
-        uint32 catchUpTBCMaxLevel = 70;
-        float catchUpTBCMaxBonus = 1.45f;
         float elementalMeleeMult = 0.38f;
         float scaleMult = 1.0f;
 
@@ -1595,16 +1684,6 @@ namespace GlobalScaleConfig
                     baseLevel = itCustom->second.BaseLevel;
                     hasCustomBaseLevel = true;
                 }
-
-                minNativeLevel = MinNativeLevel;
-                catchUpEnable = CatchUpEnable;
-                catchUpAffectInstances = CatchUpAffectInstances;
-                catchUpVanillaMinLevel = CatchUpVanillaMinLevel;
-                catchUpVanillaMaxLevel = CatchUpVanillaMaxLevel;
-                catchUpVanillaMaxBonus = CatchUpVanillaMaxBonus;
-                catchUpTBCMinLevel = CatchUpTBCMinLevel;
-                catchUpTBCMaxLevel = CatchUpTBCMaxLevel;
-                catchUpTBCMaxBonus = CatchUpTBCMaxBonus;
 
                 bool isTrigger = (ctx.EffectiveRank == RANK_TRIGGER) || creature->IsTrigger() || ((cInfo->flags_extra & 0x00000080) != 0);
                 if (isEligible && !damageOnly && !isTrigger)
@@ -1861,92 +1940,22 @@ namespace GlobalScaleConfig
             targetLevel = static_cast<int32>(baseStats.SpawnLevel);
         }
 
-        uint32 currentSpawnLevel = baseStats.SpawnLevel;
-
-        bool isSummon = creature->IsSummon() || creature->IsPet() || creature->IsGuardian();
         bool isTrigger = (ctx.EffectiveRank == RANK_TRIGGER) || creature->IsTrigger() || ((cInfo->flags_extra & 0x00000080) != 0);
 
-        float hpNativeLevel = static_cast<float>(baseStats.NativeLevel);
-        float dmgNativeLevel = static_cast<float>(baseStats.NativeLevel);
-        float spellNativeLevel = static_cast<float>(baseStats.NativeLevel);
+        BaseStatsRatios ratios = ComputeClassLevelStatsRatios(
+            creature,
+            cInfo,
+            baseStats.SpawnLevel,
+            static_cast<uint32>(targetLevel),
+            ctx.Exponents);
 
-        // Align all native level baselines for summons spawned at their scaled summoner's level
-        if (isSummon)
-        {
-            uint32 baseline = std::max(currentSpawnLevel, baseStats.NativeLevel);
-            hpNativeLevel = static_cast<float>(baseline);
-            dmgNativeLevel = static_cast<float>(baseline);
-            spellNativeLevel = static_cast<float>(baseline);
-        }
-
-        if (hpNativeLevel < minNativeLevel)
-        {
-            float progress = hpNativeLevel / static_cast<float>(minNativeLevel);
-            hpNativeLevel = static_cast<float>(minNativeLevel) * (0.3f + 0.7f * progress);
-        }
-        if (dmgNativeLevel < minNativeLevel)
-        {
-            float progress = dmgNativeLevel / static_cast<float>(minNativeLevel);
-            dmgNativeLevel = static_cast<float>(minNativeLevel) * (0.3f + 0.7f * progress);
-        }
-        if (spellNativeLevel < minNativeLevel)
-        {
-            float progress = spellNativeLevel / static_cast<float>(minNativeLevel);
-            spellNativeLevel = static_cast<float>(minNativeLevel) * (0.3f + 0.7f * progress);
-        }
-
-        float hpLevelRatio = std::max<float>(1.0f, static_cast<float>(targetLevel) / hpNativeLevel);
-        float dmgLevelRatio = std::max<float>(1.0f, static_cast<float>(targetLevel) / dmgNativeLevel);
-        float spellLevelRatio = std::max<float>(1.0f, static_cast<float>(targetLevel) / spellNativeLevel);
-
-        float catchUpMod = 1.0f;
-        if (catchUpEnable && !isSummon && !isTrigger)
-        {
-            bool applyCatchUp = true;
-            if ((ctx.IsDungeon || ctx.IsRaid) && !catchUpAffectInstances)
-                applyCatchUp = false;
-
-            if (applyCatchUp)
-            {
-                if (ctx.Expansion == 0)
-                {
-                    if (baseStats.NativeLevel >= catchUpVanillaMinLevel && baseStats.NativeLevel <= catchUpVanillaMaxLevel)
-                    {
-                        float range = static_cast<float>(catchUpVanillaMaxLevel - catchUpVanillaMinLevel);
-                        float catchUpProgress = static_cast<float>(baseStats.NativeLevel - catchUpVanillaMinLevel) / range;
-                        catchUpProgress = std::clamp(catchUpProgress, 0.0f, 1.0f);
-                        catchUpMod = 1.0f + (std::pow(catchUpProgress, 0.8f) * (catchUpVanillaMaxBonus - 1.0f));
-                    }
-                    else if (baseStats.NativeLevel > catchUpVanillaMaxLevel)
-                    {
-                        catchUpMod = catchUpVanillaMaxBonus;
-                    }
-                }
-                else if (ctx.Expansion == 1)
-                {
-                    if (baseStats.NativeLevel >= catchUpTBCMinLevel && baseStats.NativeLevel <= catchUpTBCMaxLevel)
-                    {
-                        float range = static_cast<float>(catchUpTBCMaxLevel - catchUpTBCMinLevel);
-                        float catchUpProgress = static_cast<float>(catchUpTBCMaxLevel - baseStats.NativeLevel) / range;
-                        catchUpProgress = std::clamp(catchUpProgress, 0.0f, 1.0f);
-                        catchUpMod = 1.0f + (catchUpProgress * (catchUpTBCMaxBonus - 1.0f));
-                    }
-                    else if (baseStats.NativeLevel < catchUpTBCMinLevel)
-                    {
-                        catchUpMod = 1.0f;
-                    }
-                }
-            }
-        }
-
-        float intrinsicHpScale    = std::pow(hpLevelRatio, ctx.Exponents.HP) * catchUpMod;
-        float intrinsicManaScale  = std::pow(hpLevelRatio, ctx.Exponents.Mana) * catchUpMod;
-        float intrinsicDmgScale   = std::pow(dmgLevelRatio, ctx.Exponents.Damage) * catchUpMod;
-        float intrinsicArmorScale = std::pow(hpLevelRatio, ctx.Exponents.Armor);
-
-        float intrinsicSpellScale = std::pow(spellLevelRatio, ctx.Exponents.Spell) * catchUpMod;
-        float intrinsicDoTScale   = std::pow(spellLevelRatio, ctx.Exponents.DoT) * catchUpMod;
-        float intrinsicHealScale  = std::pow(spellLevelRatio, ctx.Exponents.Heal) * catchUpMod;
+        float intrinsicHpScale    = ratios.HP;
+        float intrinsicManaScale  = ratios.Mana;
+        float intrinsicDmgScale   = ratios.Damage;
+        float intrinsicArmorScale = ratios.Armor;
+        float intrinsicSpellScale = ratios.Spell;
+        float intrinsicDoTScale   = ratios.DoT;
+        float intrinsicHealScale  = ratios.Heal;
 
         uint32 appliedLevel = isTrigger ? baseStats.SpawnLevel : static_cast<uint32>(targetLevel);
 
@@ -2698,7 +2707,7 @@ bool global_scaling_commandscript::HandleScalingInfoCommand(ChatHandler* handler
     bool enable, dungeons, raids, dynEnable, dynTrash, dynElite, dynCity, dynDungeons, dynRaids, visualUpdate;
     bool followEnable, followOW, followDun, followRaid, followOnlyAround, followFallback;
     bool instLeaderEnable, instLeaderDun, instLeaderRaid, instLeaderPrio;
-    uint32 owLvl, dunLvl, raidLvl, minLvl, delay;
+    uint32 owLvl, dunLvl, raidLvl, delay;
     float elemMelee, elemWeaponSpell, followRadius;
     size_t zoneCount, forceRankCount;
 
@@ -2710,7 +2719,6 @@ bool global_scaling_commandscript::HandleScalingInfoCommand(ChatHandler* handler
         owLvl = GlobalScaleConfig::BaseLevel;
         dunLvl = GlobalScaleConfig::DungeonBaseLevel;
         raidLvl = GlobalScaleConfig::RaidBaseLevel;
-        minLvl = GlobalScaleConfig::MinNativeLevel;
         delay = GlobalScaleConfig::InstanceScalingDelay;
         visualUpdate = GlobalScaleConfig::VisualRankUpdateEnable;
         elemMelee = GlobalScaleConfig::ElementalMeleeMult;
@@ -2774,7 +2782,7 @@ bool global_scaling_commandscript::HandleScalingInfoCommand(ChatHandler* handler
         instLeaderRaid ? "YES" : "NO",
         instLeaderPrio ? "YES" : "NO");
 
-    handler->PSendSysMessage("Min Native Level Floor: {} | Instance Scaling Delay: {} ms | Forced Ranks: {}", minLvl, delay, forceRankCount);
+    handler->PSendSysMessage("Scaling Engine: CreatureBaseStats | Instance Scaling Delay: {} ms | Forced Ranks: {}", delay, forceRankCount);
     handler->PSendSysMessage("Elemental Armor-Bypass Mults -> Melee: {:.2f} | WeaponSpell: {:.2f}", elemMelee, elemWeaponSpell);
     handler->PSendSysMessage("Overworld Dynamic Rank -> Global: {} (Trash->Elite: {} | Elite->Boss: {}) | City NPCs: {} | Active Areas: {} | Dungeons: {} | Raids: {}",
         dynEnable ? "ON" : "OFF",
@@ -3617,6 +3625,7 @@ void Global_Scaling_UnitScript::ModifySpellDamageTaken(Unit* target, Unit* attac
         GlobalScaleConfig::ApplyScalingToCreature(creature, false);
     }
 
+    bool isActivelyScaled = false;
     float intrinsicSpellScale = 1.0f;
     uint32 nativeLevel = 1;
     bool isMeleeScaledUp = false;
@@ -3625,11 +3634,14 @@ void Global_Scaling_UnitScript::ModifySpellDamageTaken(Unit* target, Unit* attac
         auto itCache = GlobalScaleConfig::creatureBaseStatsCache.find(guid);
         if (itCache != GlobalScaleConfig::creatureBaseStatsCache.end())
         {
+            isActivelyScaled = (GlobalScaleConfig::scaledCreatures.count(guid) > 0) || (itCache->second.AppliedRevision != 0);
             intrinsicSpellScale = itCache->second.IntrinsicSpellScale;
             nativeLevel = itCache->second.NativeLevel;
             isMeleeScaledUp = (itCache->second.ScaledMinDmg > itCache->second.MinDmg * 1.05f);
         }
     }
+    if (!isActivelyScaled)
+        return;
 
     uint8 dynRankOverride = GlobalScaleConfig::RANK_NORMAL;
     bool hasDynRankOverride = GlobalScaleConfig::TryGetDynamicCreatureRank(guid, dynRankOverride);
@@ -3779,7 +3791,7 @@ void Global_Scaling_UnitScript::ModifySpellDamageTaken(Unit* target, Unit* attac
     else if (!isWeaponBasedSpell)
     {
         // 0x00080000u = bit 19 (SPELL_ATTR0_SCALES_WITH_CREATURE_LEVEL / legacy SPELL_ATTR0_LEVEL_DAMAGE_CALCULATION)
-		bool isCoreLevelScaled = spellInfo && ((spellInfo->Attributes & 0x00080000u) != 0);
+        bool isCoreLevelScaled = spellInfo && ((spellInfo->Attributes & 0x00080000u) != 0);
         float dynamicScale = isCoreLevelScaled ? 1.0f : std::max(1.0f, intrinsicSpellScale);
         float totalSpellMult = dynamicScale * rankMult;
         if (totalSpellMult != 1.0f)
@@ -3821,6 +3833,7 @@ void Global_Scaling_UnitScript::ModifyPeriodicDamageAurasTick(Unit* target, Unit
         GlobalScaleConfig::ApplyScalingToCreature(creature, false);
     }
 
+    bool isActivelyScaled = false;
     float intrinsicDoTScale = 1.0f;
     uint32 nativeLevel = 1;
     {
@@ -3828,10 +3841,13 @@ void Global_Scaling_UnitScript::ModifyPeriodicDamageAurasTick(Unit* target, Unit
         auto itCache = GlobalScaleConfig::creatureBaseStatsCache.find(guid);
         if (itCache != GlobalScaleConfig::creatureBaseStatsCache.end())
         {
+            isActivelyScaled = (GlobalScaleConfig::scaledCreatures.count(guid) > 0) || (itCache->second.AppliedRevision != 0);
             intrinsicDoTScale = itCache->second.IntrinsicDoTScale;
             nativeLevel = itCache->second.NativeLevel;
         }
     }
+    if (!isActivelyScaled)
+        return;
 
     uint8 dynRankOverride = GlobalScaleConfig::RANK_NORMAL;
     bool hasDynRankOverride = GlobalScaleConfig::TryGetDynamicCreatureRank(guid, dynRankOverride);
@@ -3932,7 +3948,7 @@ void Global_Scaling_UnitScript::ModifyPeriodicDamageAurasTick(Unit* target, Unit
     }
 
     // 0x00080000u = bit 19 (SPELL_ATTR0_SCALES_WITH_CREATURE_LEVEL / legacy SPELL_ATTR0_LEVEL_DAMAGE_CALCULATION)
-	bool isCoreLevelScaled = spellInfo && ((spellInfo->Attributes & 0x00080000u) != 0);
+    bool isCoreLevelScaled = spellInfo && ((spellInfo->Attributes & 0x00080000u) != 0);
     float dynamicScale = (isWeaponBasedSpell || isCoreLevelScaled) ? 1.0f : std::max(1.0f, intrinsicDoTScale);
     float totalSpellMult = hasCustomOverride ? customSpellMult : (dynamicScale * rankMult);
 
@@ -4020,13 +4036,19 @@ void Global_Scaling_UnitScript::ModifyHealReceived(Unit* target, Unit* healer, u
         GlobalScaleConfig::ApplyScalingToCreature(creature, false);
     }
 
+    bool isActivelyScaled = false;
     float intrinsicHealScale = 1.0f;
     {
         std::shared_lock<std::shared_mutex> lock(GlobalScaleConfig::CacheMutex);
         auto itCache = GlobalScaleConfig::creatureBaseStatsCache.find(guid);
         if (itCache != GlobalScaleConfig::creatureBaseStatsCache.end())
+        {
+            isActivelyScaled = (GlobalScaleConfig::scaledCreatures.count(guid) > 0) || (itCache->second.AppliedRevision != 0);
             intrinsicHealScale = itCache->second.IntrinsicHealScale;
+        }
     }
+    if (!isActivelyScaled)
+        return;
 
     uint8 dynRankOverride = GlobalScaleConfig::RANK_NORMAL;
     bool hasDynRankOverride = GlobalScaleConfig::TryGetDynamicCreatureRank(guid, dynRankOverride);
@@ -4063,7 +4085,7 @@ void Global_Scaling_UnitScript::ModifyHealReceived(Unit* target, Unit* healer, u
     if (!isEnabled) return;
 
     // 0x00080000u = bit 19 (SPELL_ATTR0_SCALES_WITH_CREATURE_LEVEL / legacy SPELL_ATTR0_LEVEL_DAMAGE_CALCULATION)
-	bool isCoreLevelScaled = spellInfo && ((spellInfo->Attributes & 0x00080000u) != 0);
+    bool isCoreLevelScaled = spellInfo && ((spellInfo->Attributes & 0x00080000u) != 0);
     float dynamicScale = isCoreLevelScaled ? 1.0f : std::max(1.0f, intrinsicHealScale);
     float totalHealMult = hasCustomHeal ? customHealMult : (dynamicScale * rankHealMult);
 
