@@ -46,11 +46,7 @@ namespace GlobalScaleConfig
 
     struct StatExponents
     {
-        float HP = 1.0f;
-        float Mana = 1.0f;
-        float Damage = 1.0f;
         float Spell = 1.0f;
-        float Armor = 1.0f;
         float Heal = 1.0f;
         float DoT = 1.0f;
     };
