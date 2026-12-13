@@ -59,6 +59,7 @@ public:
 
     void OnBeforeConfigLoad(bool reload) override;
     void OnAfterConfigLoad(bool reload) override;
+    void OnStartup() override;
 };
 
 class Global_Scaling_CreatureScript : public AllCreatureScript
@@ -79,6 +80,9 @@ public:
     void OnPlayerLogin(Player* player) override;
     void OnPlayerLogout(Player* player) override;
     void OnPlayerLevelChanged(Player* player, uint8 oldLevel) override;
+    void OnPlayerQuestComputeXP(Player* player, Quest const* quest, uint32& xpValue) override;
+    void OnPlayerCompleteQuest(Player* player, Quest const* quest) override;
+    void OnPlayerBeforeLootMoney(Player* player, Loot* loot) override;
 };
 
 class global_scaling_commandscript : public CommandScript
@@ -111,6 +115,14 @@ public:
     void ModifySpellDamageTaken(Unit* target, Unit* attacker, int32& damage, SpellInfo const* spellInfo) override;
     void ModifyPeriodicDamageAurasTick(Unit* target, Unit* attacker, uint32& damage, SpellInfo const* spellInfo) override;
     void ModifyHealReceived(Unit* target, Unit* healer, uint32& addhealth, SpellInfo const* spellInfo) override;
+};
+
+class Global_Scaling_ServerScript : public ServerScript
+{
+public:
+    Global_Scaling_ServerScript();
+
+    bool CanPacketSend(WorldSession* session, WorldPacket const& packet) override;
 };
 
 #endif // MOD_GLOBAL_SCALING_HPP
