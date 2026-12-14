@@ -36,7 +36,6 @@
 #include "GossipDef.h"
 #include <cstring>
 #include "LootMgr.h"
-#include <memory>
 
 using namespace Acore::ChatCommands;
 
@@ -327,6 +326,7 @@ namespace GlobalScaleConfig
         float ScaledMinDmg;
         float IntrinsicDmgScale;
         float IntrinsicSpellScale;
+        float IntrinsicCoreSpellScale;
         float IntrinsicDoTScale;
         float IntrinsicHealScale;
         float EffectiveGoldMult;
@@ -483,6 +483,7 @@ namespace GlobalScaleConfig
 
         baseStats.IntrinsicDmgScale = 1.0f;
         baseStats.IntrinsicSpellScale = 1.0f;
+		baseStats.IntrinsicCoreSpellScale = 1.0f;
         baseStats.IntrinsicDoTScale = 1.0f;
         baseStats.IntrinsicHealScale = 1.0f;
         baseStats.EffectiveGoldMult = 1.0f;
@@ -509,6 +510,7 @@ namespace GlobalScaleConfig
         float Damage = 1.0f;
         float Armor = 1.0f;
         float Spell = 1.0f;
+		float CoreSpell = 1.0f;
         float DoT = 1.0f;
         float Heal = 1.0f;
     };
@@ -630,7 +632,13 @@ namespace GlobalScaleConfig
         ratios.Spell = std::pow(spellBaseRatio, spellExps.Spell);
         ratios.DoT   = std::pow(spellBaseRatio, spellExps.DoT);
         ratios.Heal  = std::pow(spellBaseRatio, spellExps.Heal);
-
+		
+		if (targetExp > nativeExp)
+        {
+            float targetSameExpDmg = std::max(1.0f, static_cast<float>(targetStats->BaseDamage[nativeExp]));
+            float targetNewExpDmg  = std::max(1.0f, static_cast<float>(targetStats->BaseDamage[targetExp]));
+            ratios.CoreSpell = std::clamp(targetNewExpDmg / targetSameExpDmg, 1.0f, 4.0f);
+        }
         return ratios;
     }
 
@@ -2176,8 +2184,9 @@ namespace GlobalScaleConfig
         float intrinsicDmgScale   = ratios.Damage;
         float intrinsicArmorScale = ratios.Armor;
         float intrinsicSpellScale = ratios.Spell;
-        float intrinsicDoTScale   = ratios.DoT;
-        float intrinsicHealScale  = ratios.Heal;
+        float intrinsicCoreSpellScale = ratios.CoreSpell;
+        float intrinsicDoTScale       = ratios.DoT;
+        float intrinsicHealScale      = ratios.Heal;
 
         uint32 appliedLevel = isTrigger ? baseStats.SpawnLevel : static_cast<uint32>(targetLevel);
         float intrinsicGoldScale = isTrigger ? 1.0f : ComputeGoldScalingRatio(cInfo, baseStats.SpawnLevel, static_cast<uint32>(targetLevel), goldMaxRatio);
@@ -2194,6 +2203,7 @@ namespace GlobalScaleConfig
                 it->second.AppliedRevision = currentRevision;
                 it->second.IntrinsicDmgScale = intrinsicDmgScale;
                 it->second.IntrinsicSpellScale = intrinsicSpellScale;
+                it->second.IntrinsicCoreSpellScale = intrinsicCoreSpellScale;
                 it->second.IntrinsicDoTScale = intrinsicDoTScale;
                 it->second.IntrinsicHealScale = intrinsicHealScale;
                 it->second.EffectiveGoldMult = effectiveGoldMult;
@@ -4030,6 +4040,7 @@ void Global_Scaling_UnitScript::ModifySpellDamageTaken(Unit* target, Unit* attac
 
     bool isActivelyScaled = false;
     float intrinsicSpellScale = 1.0f;
+    float intrinsicCoreSpellScale = 1.0f;
     uint32 nativeLevel = 1;
     bool isMeleeScaledUp = false;
     {
@@ -4039,6 +4050,7 @@ void Global_Scaling_UnitScript::ModifySpellDamageTaken(Unit* target, Unit* attac
         {
             isActivelyScaled = (GlobalScaleConfig::scaledCreatures.count(guid) > 0) || (itCache->second.AppliedRevision != 0);
             intrinsicSpellScale = itCache->second.IntrinsicSpellScale;
+            intrinsicCoreSpellScale = itCache->second.IntrinsicCoreSpellScale;
             nativeLevel = itCache->second.NativeLevel;
             isMeleeScaledUp = (itCache->second.ScaledMinDmg > itCache->second.MinDmg * 1.05f);
         }
@@ -4224,7 +4236,7 @@ void Global_Scaling_UnitScript::ModifySpellDamageTaken(Unit* target, Unit* attac
     {
         // 0x00080000u = bit 19 (SPELL_ATTR0_SCALES_WITH_CREATURE_LEVEL / legacy SPELL_ATTR0_LEVEL_DAMAGE_CALCULATION)
         bool isCoreLevelScaled = spellInfo && ((spellInfo->Attributes & 0x00080000u) != 0);
-        float dynamicScale = isCoreLevelScaled ? 1.0f : std::max(1.0f, intrinsicSpellScale);
+        float dynamicScale = isCoreLevelScaled ? std::max(1.0f, intrinsicCoreSpellScale) : std::max(1.0f, intrinsicSpellScale);
         float totalSpellMult = dynamicScale * rankMult;
 
         // Strip core RealPointsPerLevel inflation proportionally (preserves random rolls & tank mitigation)
@@ -4273,6 +4285,7 @@ void Global_Scaling_UnitScript::ModifyPeriodicDamageAurasTick(Unit* target, Unit
 
     bool isActivelyScaled = false;
     float intrinsicDoTScale = 1.0f;
+    float intrinsicCoreSpellScale = 1.0f;
     uint32 nativeLevel = 1;
     {
         std::shared_lock<std::shared_mutex> lock(GlobalScaleConfig::CacheMutex);
@@ -4281,6 +4294,7 @@ void Global_Scaling_UnitScript::ModifyPeriodicDamageAurasTick(Unit* target, Unit
         {
             isActivelyScaled = (GlobalScaleConfig::scaledCreatures.count(guid) > 0) || (itCache->second.AppliedRevision != 0);
             intrinsicDoTScale = itCache->second.IntrinsicDoTScale;
+            intrinsicCoreSpellScale = itCache->second.IntrinsicCoreSpellScale;
             nativeLevel = itCache->second.NativeLevel;
         }
     }
@@ -4407,7 +4421,7 @@ void Global_Scaling_UnitScript::ModifyPeriodicDamageAurasTick(Unit* target, Unit
 
     // 0x00080000u = bit 19 (SPELL_ATTR0_SCALES_WITH_CREATURE_LEVEL / legacy SPELL_ATTR0_LEVEL_DAMAGE_CALCULATION)
     bool isCoreLevelScaled = spellInfo && ((spellInfo->Attributes & 0x00080000u) != 0);
-    float dynamicScale = (isWeaponBasedSpell || isCoreLevelScaled) ? 1.0f : std::max(1.0f, intrinsicDoTScale);
+    float dynamicScale = isWeaponBasedSpell ? 1.0f : (isCoreLevelScaled ? std::max(1.0f, intrinsicCoreSpellScale) : std::max(1.0f, intrinsicDoTScale));
     float totalSpellMult = hasCustomOverride ? customSpellMult : (dynamicScale * rankMult);
 
     if (!hasCustomOverride && !isWeaponBasedSpell && !isCoreLevelScaled &&
@@ -4501,6 +4515,7 @@ void Global_Scaling_UnitScript::ModifyHealReceived(Unit* target, Unit* healer, u
 
     bool isActivelyScaled = false;
     float intrinsicHealScale = 1.0f;
+    float intrinsicCoreSpellScale = 1.0f;
     {
         std::shared_lock<std::shared_mutex> lock(GlobalScaleConfig::CacheMutex);
         auto itCache = GlobalScaleConfig::creatureBaseStatsCache.find(guid);
@@ -4508,6 +4523,7 @@ void Global_Scaling_UnitScript::ModifyHealReceived(Unit* target, Unit* healer, u
         {
             isActivelyScaled = (GlobalScaleConfig::scaledCreatures.count(guid) > 0) || (itCache->second.AppliedRevision != 0);
             intrinsicHealScale = itCache->second.IntrinsicHealScale;
+            intrinsicCoreSpellScale = itCache->second.IntrinsicCoreSpellScale;
         }
     }
     if (!isActivelyScaled)
@@ -4549,7 +4565,7 @@ void Global_Scaling_UnitScript::ModifyHealReceived(Unit* target, Unit* healer, u
 
     // 0x00080000u = bit 19 (SPELL_ATTR0_SCALES_WITH_CREATURE_LEVEL / legacy SPELL_ATTR0_LEVEL_DAMAGE_CALCULATION)
     bool isCoreLevelScaled = spellInfo && ((spellInfo->Attributes & 0x00080000u) != 0);
-    float dynamicScale = isCoreLevelScaled ? 1.0f : std::max(1.0f, intrinsicHealScale);
+    float dynamicScale = isCoreLevelScaled ? std::max(1.0f, intrinsicCoreSpellScale) : std::max(1.0f, intrinsicHealScale);
     float totalHealMult = hasCustomHeal ? customHealMult : (dynamicScale * rankHealMult);
 
     if (totalHealMult != 1.0f)
