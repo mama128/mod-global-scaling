@@ -4103,7 +4103,8 @@ void Global_Scaling_UnitScript::ModifySpellDamageTaken(Unit* target, Unit* attac
     bool isWeaponBasedSpell = false;
     bool usesSpellSchoolForWeaponDmg = false;
     int32 nativeSpellDmg = 0;
-
+    int32 scaledSpellDmg = 0;
+    bool hasRealPointsPerLevel = false;
     bool hasDirectDamageEffect = false;
     bool hasStaticDirectDamage = false;
 
@@ -4162,21 +4163,30 @@ void Global_Scaling_UnitScript::ModifySpellDamageTaken(Unit* target, Unit* attac
                     hasStaticDirectDamage = true;
 
                 int32 effDmg = std::max(bp, maxBp);
+                int32 scaledEffDmg = effDmg;
 
                 if (spellInfo->Effects[i].RealPointsPerLevel > 0.0f)
                 {
-                    int32 calcLvl = static_cast<int32>(nativeLevel);
-                    if (spellInfo->MaxLevel > 0 && calcLvl > static_cast<int32>(spellInfo->MaxLevel))
-                        calcLvl = static_cast<int32>(spellInfo->MaxLevel);
-                    else if (calcLvl < static_cast<int32>(spellInfo->BaseLevel))
-                        calcLvl = static_cast<int32>(spellInfo->BaseLevel);
-                    calcLvl -= static_cast<int32>(spellInfo->SpellLevel);
-                    if (calcLvl > 0)
-                        effDmg += static_cast<int32>(calcLvl * spellInfo->Effects[i].RealPointsPerLevel);
+                    hasRealPointsPerLevel = true;
+                    auto calcLevelBonus = [&](uint32 lvl) -> int32
+                    {
+                        int32 calcLvl = static_cast<int32>(lvl);
+                        if (spellInfo->MaxLevel > 0 && calcLvl > static_cast<int32>(spellInfo->MaxLevel))
+                            calcLvl = static_cast<int32>(spellInfo->MaxLevel);
+                        else if (calcLvl < static_cast<int32>(spellInfo->BaseLevel))
+                            calcLvl = static_cast<int32>(spellInfo->BaseLevel);
+                        calcLvl -= static_cast<int32>(spellInfo->SpellLevel);
+                        return calcLvl > 0 ? static_cast<int32>(calcLvl * spellInfo->Effects[i].RealPointsPerLevel) : 0;
+                    };
+
+                    effDmg += calcLevelBonus(nativeLevel);
+                    scaledEffDmg += calcLevelBonus(creature->GetLevel());
                 }
 
                 if (effDmg > 0)
                     nativeSpellDmg += effDmg;
+                if (scaledEffDmg > 0)
+                    scaledSpellDmg += scaledEffDmg;
             }
         }
     }
@@ -4216,10 +4226,16 @@ void Global_Scaling_UnitScript::ModifySpellDamageTaken(Unit* target, Unit* attac
         bool isCoreLevelScaled = spellInfo && ((spellInfo->Attributes & 0x00080000u) != 0);
         float dynamicScale = isCoreLevelScaled ? 1.0f : std::max(1.0f, intrinsicSpellScale);
         float totalSpellMult = dynamicScale * rankMult;
+
+        // Strip core RealPointsPerLevel inflation proportionally (preserves random rolls & tank mitigation)
+        if (!isCoreLevelScaled && hasRealPointsPerLevel && nativeSpellDmg > 0 && scaledSpellDmg > nativeSpellDmg)
+        {
+            damage = std::max<int32>(1, static_cast<int32>(static_cast<float>(damage) * (static_cast<float>(nativeSpellDmg) / static_cast<float>(scaledSpellDmg))));
+        }
+
         if (totalSpellMult != 1.0f)
         {
-            // Prevents double-dipping on hybrid/knockback/debuff spells where AzerothCore already injected
-            // scaled weapon damage or level 83 RealPointsPerLevel into `damage` before ModifySpellDamageTaken
+            // Fallback guard for hybrid/knockback spells where AzerothCore injected scaled weapon damage
             if (!isCoreLevelScaled && nativeSpellDmg > 5 && damage > nativeSpellDmg * 2)
                 damage = static_cast<int32>(nativeSpellDmg * totalSpellMult);
             else
@@ -4311,13 +4327,12 @@ void Global_Scaling_UnitScript::ModifyPeriodicDamageAurasTick(Unit* target, Unit
             }
         }
     }
-
     if (!isEnabled) return;
 
     bool isWeaponBasedSpell = false;
     bool hasRealPointsPerLevel = false;
     uint32 nativeTickDmg = 0;
-
+    uint32 scaledTickDmg = 0;
     bool hasPeriodicDamageEffect = false;
     bool hasStaticPeriodicDamage = false;
 
@@ -4357,22 +4372,30 @@ void Global_Scaling_UnitScript::ModifyPeriodicDamageAurasTick(Unit* target, Unit
                     hasStaticPeriodicDamage = true;
 
                 int32 effDmg = std::max(bp, maxBp);
+                int32 scaledEffDmg = effDmg;
 
                 if (spellInfo->Effects[i].RealPointsPerLevel > 0.0f)
                 {
                     hasRealPointsPerLevel = true;
-                    int32 calcLvl = static_cast<int32>(nativeLevel);
-                    if (spellInfo->MaxLevel > 0 && calcLvl > static_cast<int32>(spellInfo->MaxLevel))
-                        calcLvl = static_cast<int32>(spellInfo->MaxLevel);
-                    else if (calcLvl < static_cast<int32>(spellInfo->BaseLevel))
-                        calcLvl = static_cast<int32>(spellInfo->BaseLevel);
-                    calcLvl -= static_cast<int32>(spellInfo->SpellLevel);
-                    if (calcLvl > 0)
-                        effDmg += static_cast<int32>(calcLvl * spellInfo->Effects[i].RealPointsPerLevel);
+                    auto calcLevelBonus = [&](uint32 lvl) -> int32
+                    {
+                        int32 calcLvl = static_cast<int32>(lvl);
+                        if (spellInfo->MaxLevel > 0 && calcLvl > static_cast<int32>(spellInfo->MaxLevel))
+                            calcLvl = static_cast<int32>(spellInfo->MaxLevel);
+                        else if (calcLvl < static_cast<int32>(spellInfo->BaseLevel))
+                            calcLvl = static_cast<int32>(spellInfo->BaseLevel);
+                        calcLvl -= static_cast<int32>(spellInfo->SpellLevel);
+                        return calcLvl > 0 ? static_cast<int32>(calcLvl * spellInfo->Effects[i].RealPointsPerLevel) : 0;
+                    };
+
+                    effDmg += calcLevelBonus(nativeLevel);
+                    scaledEffDmg += calcLevelBonus(creature->GetLevel());
                 }
 
                 if (effDmg > 0)
                     nativeTickDmg += static_cast<uint32>(effDmg);
+                if (scaledEffDmg > 0)
+                    scaledTickDmg += static_cast<uint32>(scaledEffDmg);
             }
         }
     }
@@ -4387,6 +4410,11 @@ void Global_Scaling_UnitScript::ModifyPeriodicDamageAurasTick(Unit* target, Unit
     float dynamicScale = (isWeaponBasedSpell || isCoreLevelScaled) ? 1.0f : std::max(1.0f, intrinsicDoTScale);
     float totalSpellMult = hasCustomOverride ? customSpellMult : (dynamicScale * rankMult);
 
+    if (!hasCustomOverride && !isWeaponBasedSpell && !isCoreLevelScaled &&
+        hasRealPointsPerLevel && nativeTickDmg > 0 && scaledTickDmg > nativeTickDmg)
+    {
+        damage = std::max<uint32>(1u, static_cast<uint32>(static_cast<float>(damage) * (static_cast<float>(nativeTickDmg) / static_cast<float>(scaledTickDmg))));
+    }
     if ((!isWeaponBasedSpell || hasCustomOverride) && totalSpellMult != 1.0f)
     {
         if (!hasCustomOverride && !isCoreLevelScaled && hasRealPointsPerLevel && nativeTickDmg > 0 && damage > nativeTickDmg * 2)
