@@ -483,7 +483,7 @@ namespace GlobalScaleConfig
 
         baseStats.IntrinsicDmgScale = 1.0f;
         baseStats.IntrinsicSpellScale = 1.0f;
-		baseStats.IntrinsicCoreSpellScale = 1.0f;
+        baseStats.IntrinsicCoreSpellScale = 1.0f;
         baseStats.IntrinsicDoTScale = 1.0f;
         baseStats.IntrinsicHealScale = 1.0f;
         baseStats.EffectiveGoldMult = 1.0f;
@@ -510,7 +510,7 @@ namespace GlobalScaleConfig
         float Damage = 1.0f;
         float Armor = 1.0f;
         float Spell = 1.0f;
-		float CoreSpell = 1.0f;
+        float CoreSpell = 1.0f;
         float DoT = 1.0f;
         float Heal = 1.0f;
     };
@@ -632,8 +632,8 @@ namespace GlobalScaleConfig
         ratios.Spell = std::pow(spellBaseRatio, spellExps.Spell);
         ratios.DoT   = std::pow(spellBaseRatio, spellExps.DoT);
         ratios.Heal  = std::pow(spellBaseRatio, spellExps.Heal);
-		
-		if (targetExp > nativeExp)
+
+        if (targetExp > nativeExp)
         {
             float targetSameExpDmg = std::max(1.0f, static_cast<float>(targetStats->BaseDamage[nativeExp]));
             float targetNewExpDmg  = std::max(1.0f, static_cast<float>(targetStats->BaseDamage[targetExp]));
@@ -1340,8 +1340,8 @@ namespace GlobalScaleConfig
 
         return updatedCount;
     }
-	
-	void Load(bool reload)
+
+    void Load(bool reload)
     {
         bool configFollowEnabled = false;
         {
@@ -2120,7 +2120,7 @@ namespace GlobalScaleConfig
                         itBase->second.ScaledLevel = baseStats.SpawnLevel;
                         itBase->second.AppliedBaseLevel = baseStats.SpawnLevel;
                         itBase->second.HasCustomBaseLevel = false;
-						itBase->second.ScaledScale = baseStats.OriginalScale;
+                        itBase->second.ScaledScale = baseStats.OriginalScale;
                         itBase->second.AppliedRevision = 0;
                         itBase->second.EffectiveGoldMult = 1.0f;
                         itBase->second.LootGoldScaled = false;
@@ -3204,7 +3204,7 @@ bool global_scaling_commandscript::HandleScalingInfoCommand(ChatHandler* handler
         questXpMaxLvl = GlobalScaleConfig::QuestXPAffectMaxLevel;
         questXpGoldMult = GlobalScaleConfig::QuestXPMaxLevelGoldMult;
         questXpVisual = GlobalScaleConfig::QuestXPVisualLevelEnable;
-		goldEnable = GlobalScaleConfig::GoldEnable;
+        goldEnable = GlobalScaleConfig::GoldEnable;
         goldMaxRatio = GlobalScaleConfig::GoldMaxRatio;
     }
 
