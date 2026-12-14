@@ -2112,6 +2112,7 @@ namespace GlobalScaleConfig
                         itBase->second.ScaledLevel = baseStats.SpawnLevel;
                         itBase->second.AppliedBaseLevel = baseStats.SpawnLevel;
                         itBase->second.HasCustomBaseLevel = false;
+						itBase->second.ScaledScale = baseStats.OriginalScale;
                         itBase->second.AppliedRevision = 0;
                         itBase->second.EffectiveGoldMult = 1.0f;
                         itBase->second.LootGoldScaled = false;
@@ -2604,6 +2605,40 @@ namespace GlobalScaleConfig
             }
         ), creature->m_Events.CalculateTime(checkInterval));
     }
+
+    void ScheduleAttackableSync(Creature* creature, uint32 attempt = 0)
+    {
+        if (!creature)
+            return;
+
+        creature->m_Events.AddEvent(new GlobalScalingBasicEvent(
+            [creature, attempt]()
+            {
+                if (!creature || !creature->IsInWorld() || !creature->IsAlive() || creature->isDead())
+                    return;
+
+                Map* map = creature->FindMap();
+                CreatureTemplate const* cInfo = creature->GetCreatureTemplate();
+                if (!map || !cInfo || creature->IsCritter() || IsPlayerOwnedOrControlled(creature))
+                    return;
+
+                uint32 flags = creature->GetUInt32Value(UNIT_FIELD_FLAGS);
+                bool stillLocked = ((flags & (UNIT_FLAG_NON_ATTACKABLE | UNIT_FLAG_NOT_SELECTABLE)) != 0);
+
+                if (stillLocked && attempt < 24)
+                {
+                    ScheduleAttackableSync(creature, attempt + 1);
+                    return;
+                }
+
+                // ApplyScalingToCreature computes from cached native baseStats (OriginalMaxHealth,
+                // OriginalMaxMana, OriginalScale), avoiding double-scaling while updating rank/HP/mana/scale.
+                ApplyScalingToCreature(creature, false, true);
+                SchedulePeriodicCheck(creature);
+            }
+        ), creature->m_Events.CalculateTime(500));
+    }
+
 }
 
 Global_Scaling_WorldScript::Global_Scaling_WorldScript() : WorldScript("Global_Scaling_WorldScript") { }
@@ -2690,43 +2725,8 @@ void Global_Scaling_CreatureScript::OnCreatureAddWorld(Creature* creature)
 
     // Watches until the creature is attackable (up to ~12s) and applies full rank scaling
     // (HP, mana, scale, visual rank) once ready without double-scaling base stats.
-    auto syncScaledRankWhenAttackable = std::make_shared<std::function<void(uint32)>>();
-    *syncScaledRankWhenAttackable = [creature, guid, syncScaledRankWhenAttackable](uint32 attempt)
-    {
-        if (!creature || !creature->IsInWorld() || !creature->IsAlive() || creature->isDead())
-            return;
+    GlobalScaleConfig::ScheduleAttackableSync(creature, 0);
 
-        Map* map = creature->FindMap();
-        CreatureTemplate const* cInfo = creature->GetCreatureTemplate();
-        if (!map || !cInfo || creature->IsCritter() || GlobalScaleConfig::IsPlayerOwnedOrControlled(creature))
-            return;
-
-        uint32 flags = creature->GetUInt32Value(UNIT_FIELD_FLAGS);
-        bool stillLocked = ((flags & (UNIT_FLAG_NON_ATTACKABLE | UNIT_FLAG_NOT_SELECTABLE)) != 0);
-
-        if (stillLocked && attempt < 24)
-        {
-            creature->m_Events.AddEvent(new GlobalScalingBasicEvent(
-                [syncScaledRankWhenAttackable, attempt]()
-                {
-                    (*syncScaledRankWhenAttackable)(attempt + 1);
-                }
-            ), creature->m_Events.CalculateTime(500));
-            return;
-        }
-
-        // ApplyScalingToCreature computes from cached native baseStats (OriginalMaxHealth,
-        // OriginalMaxMana, OriginalScale), avoiding double-scaling while updating rank/HP/mana/scale.
-        GlobalScaleConfig::ApplyScalingToCreature(creature, false, true);
-        GlobalScaleConfig::SchedulePeriodicCheck(creature);
-    };
-
-    creature->m_Events.AddEvent(new GlobalScalingBasicEvent(
-        [syncScaledRankWhenAttackable]()
-        {
-            (*syncScaledRankWhenAttackable)(0);
-        }
-    ), creature->m_Events.CalculateTime(500));
 }
 
 void Global_Scaling_CreatureScript::OnCreatureRemoveWorld(Creature* creature)
@@ -3951,33 +3951,15 @@ void Global_Scaling_UnitScript::OnUnitEnterCombat(Unit* unit, Unit*)
     GlobalScaleConfig::EnsureConfigLoaded();
 
     uint64 guid = creature->GetGUID().GetRawValue();
-    uint64 currentRevision = GlobalScaleConfig::ScalingRevision.load(std::memory_order_acquire);
     bool isEnabled = true;
-    bool instLeaderEnable = false;
-    bool instLeaderDungeons = true;
-    bool instLeaderRaids = true;
-    bool instLeaderPriority = true;
-    bool followEnable = false;
-    bool followDungeons = true;
-    bool followRaids = false;
     {
         std::shared_lock<std::shared_mutex> configLock(GlobalScaleConfig::ConfigRWLock);
         isEnabled = GlobalScaleConfig::Enable;
-        instLeaderEnable = GlobalScaleConfig::FollowInstanceLeaderEnable;
-        instLeaderDungeons = GlobalScaleConfig::FollowInstanceLeaderAffectDungeons;
-        instLeaderRaids = GlobalScaleConfig::FollowInstanceLeaderAffectRaids;
-        instLeaderPriority = GlobalScaleConfig::FollowInstanceLeaderPriorityOverNamed;
-        followEnable = GlobalScaleConfig::FollowPlayerEnable;
-        followDungeons = GlobalScaleConfig::FollowPlayerAffectDungeons;
-        followRaids = GlobalScaleConfig::FollowPlayerAffectRaids;
     }
 
     bool isScaled = false;
     bool entryChanged = false;
     bool statsReverted = false;
-    bool revisionChanged = false;
-    bool hasCustomBaseLevel = false;
-    uint32 cachedAppliedBaseLevel = 0;
 
     {
         std::shared_lock<std::shared_mutex> lock(GlobalScaleConfig::CacheMutex);
@@ -3989,16 +3971,10 @@ void Global_Scaling_UnitScript::OnUnitEnterCombat(Unit* unit, Unit*)
             if (itBase != GlobalScaleConfig::creatureBaseStatsCache.end())
             {
                 GlobalScaleConfig::CachedBaseStats const& baseStats = itBase->second;
-                cachedAppliedBaseLevel = baseStats.AppliedBaseLevel;
-                hasCustomBaseLevel = baseStats.HasCustomBaseLevel;
 
                 if (baseStats.Entry != creature->GetCreatureTemplate()->Entry)
                 {
                     entryChanged = true;
-                }
-                else if (baseStats.AppliedRevision != currentRevision)
-                {
-                    revisionChanged = true;
                 }
                 else if ((creature->GetMaxHealth() == baseStats.OriginalMaxHealth && baseStats.OriginalMaxHealth != baseStats.ScaledMaxHealth) ||
                          (creature->GetFloatValue(UNIT_FIELD_MINDAMAGE) <= baseStats.MinDmg * 1.05f && baseStats.ScaledMinDmg > baseStats.MinDmg * 1.1f) ||
@@ -4010,46 +3986,11 @@ void Global_Scaling_UnitScript::OnUnitEnterCombat(Unit* unit, Unit*)
         }
     }
 
-    if (entryChanged)
+    if (entryChanged || statsReverted)
     {
         std::unique_lock<std::shared_mutex> lock(GlobalScaleConfig::CacheMutex);
         GlobalScaleConfig::scaledCreatures.erase(guid);
         isScaled = false;
-    }
-    else if (statsReverted)
-    {
-        std::unique_lock<std::shared_mutex> lock(GlobalScaleConfig::CacheMutex);
-        GlobalScaleConfig::scaledCreatures.erase(guid);
-        isScaled = false;
-    }
-
-    bool instanceLeaderChanged = false;
-    if (isEnabled && isScaled && !revisionChanged && instLeaderEnable && !hasCustomBaseLevel)
-    {
-        if (Map* map = creature->FindMap())
-        {
-            uint32 mapId = map->GetId();
-            bool isRaid = map->IsRaid() && (mapId != 229);
-            bool isDungeon = !isRaid && (map->IsDungeon() || mapId == 229);
-
-            if ((isDungeon && instLeaderDungeons) || (isRaid && instLeaderRaids))
-            {
-                bool namedAppliesHere = followEnable && ((isDungeon && followDungeons) || (isRaid && followRaids));
-                uint32 activeNamedLvl = GlobalScaleConfig::FollowPlayerActiveLevel.load(std::memory_order_acquire);
-                bool instLeaderDrivesHere = instLeaderPriority || !namedAppliesHere || activeNamedLvl == 0;
-
-                if (instLeaderDrivesHere)
-                {
-                    uint32 curLeaderLvl = 0;
-                    std::string curLeaderName;
-                    if (GlobalScaleConfig::ResolveInstanceLeaderLevel(map, curLeaderLvl, curLeaderName, true) &&
-                        curLeaderLvl > 0 && curLeaderLvl != cachedAppliedBaseLevel)
-                    {
-                        instanceLeaderChanged = true;
-                    }
-                }
-            }
-        }
     }
 
     if (isEnabled || isScaled)
@@ -4163,6 +4104,9 @@ void Global_Scaling_UnitScript::ModifySpellDamageTaken(Unit* target, Unit* attac
     bool usesSpellSchoolForWeaponDmg = false;
     int32 nativeSpellDmg = 0;
 
+    bool hasDirectDamageEffect = false;
+    bool hasStaticDirectDamage = false;
+
     if (spellInfo)
     {
         if (!hasCustomOverride && spellInfo->SpellFamilyName != SPELLFAMILY_GENERIC)
@@ -4210,8 +4154,13 @@ void Global_Scaling_UnitScript::ModifySpellDamageTaken(Unit* target, Unit* attac
                 spellInfo->Effects[i].Effect == SPELL_EFFECT_ENVIRONMENTAL_DAMAGE ||
                 spellInfo->Effects[i].Effect == SPELL_EFFECT_HEALTH_LEECH)
             {
+                hasDirectDamageEffect = true;
+
                 int32 bp = spellInfo->Effects[i].BasePoints + 1;
                 int32 maxBp = spellInfo->Effects[i].BasePoints + static_cast<int32>(spellInfo->Effects[i].DieSides);
+                if (spellInfo->Effects[i].BasePoints > 0 || maxBp > 1 || spellInfo->Effects[i].RealPointsPerLevel > 0.0f)
+                    hasStaticDirectDamage = true;
+
                 int32 effDmg = std::max(bp, maxBp);
 
                 if (spellInfo->Effects[i].RealPointsPerLevel > 0.0f)
@@ -4230,6 +4179,17 @@ void Global_Scaling_UnitScript::ModifySpellDamageTaken(Unit* target, Unit* attac
                     nativeSpellDmg += effDmg;
             }
         }
+    }
+
+    // Prevent double-dipping on CastCustomSpell damage-echo / cleave-proc / %HP carrier spells
+    // (e.g., Blade Flurry 22482, Sweeping Strikes 12723/26654) whose DBC base damage is 0/1
+    // and whose incoming `damage` was injected at runtime from an already-scaled hit.
+    if (!hasCustomOverride && spellInfo)
+    {
+        bool isKnownCopyProc = (spellInfo->Id == 22482 || spellInfo->Id == 12723 || spellInfo->Id == 26654);
+        bool isDynamicZeroBaseCarrier = (hasDirectDamageEffect && !hasStaticDirectDamage && damage > 5);
+        if (isKnownCopyProc || isDynamicZeroBaseCarrier)
+            return;
     }
 
     CreatureTemplate const* cInfo = creature->GetCreatureTemplate();
@@ -4358,6 +4318,9 @@ void Global_Scaling_UnitScript::ModifyPeriodicDamageAurasTick(Unit* target, Unit
     bool hasRealPointsPerLevel = false;
     uint32 nativeTickDmg = 0;
 
+    bool hasPeriodicDamageEffect = false;
+    bool hasStaticPeriodicDamage = false;
+
     if (spellInfo)
     {
         if (!hasCustomOverride && spellInfo->SpellFamilyName != SPELLFAMILY_GENERIC && nativeLevel < 70 && spellInfo->SpellLevel >= 71)
@@ -4386,8 +4349,13 @@ void Global_Scaling_UnitScript::ModifyPeriodicDamageAurasTick(Unit* target, Unit
             if (spellInfo->Effects[i].ApplyAuraName == SPELL_AURA_PERIODIC_DAMAGE ||
                 spellInfo->Effects[i].ApplyAuraName == SPELL_AURA_PERIODIC_LEECH)
             {
+                hasPeriodicDamageEffect = true;
+
                 int32 bp = spellInfo->Effects[i].BasePoints + 1;
                 int32 maxBp = spellInfo->Effects[i].BasePoints + static_cast<int32>(spellInfo->Effects[i].DieSides);
+                if (spellInfo->Effects[i].BasePoints > 0 || maxBp > 1 || spellInfo->Effects[i].RealPointsPerLevel > 0.0f)
+                    hasStaticPeriodicDamage = true;
+
                 int32 effDmg = std::max(bp, maxBp);
 
                 if (spellInfo->Effects[i].RealPointsPerLevel > 0.0f)
@@ -4408,6 +4376,11 @@ void Global_Scaling_UnitScript::ModifyPeriodicDamageAurasTick(Unit* target, Unit
             }
         }
     }
+
+    // Prevent double-dipping on CastCustomSpell periodic-echo auras (e.g., Deep Wounds 12721, Ignite 12654)
+    // whose DBC base tick is 0/1 and whose tick damage was computed from an already-scaled hit/crit.
+    if (!hasCustomOverride && hasPeriodicDamageEffect && !hasStaticPeriodicDamage && damage > 5u)
+        return;
 
     // 0x00080000u = bit 19 (SPELL_ATTR0_SCALES_WITH_CREATURE_LEVEL / legacy SPELL_ATTR0_LEVEL_DAMAGE_CALCULATION)
     bool isCoreLevelScaled = spellInfo && ((spellInfo->Attributes & 0x00080000u) != 0);
