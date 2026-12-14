@@ -31,7 +31,9 @@ When installing this module with the default configuration (`mod_global_scaling.
 - **World Bosses (Kazzak, Doomwalker, Azuregos, Dragons of Nightmare):** Individually overridden to Level 83 Skull Bosses calibrated toward **Icecrown Citadel 25-Man Heroic / Ruby Sanctum 25-Man Heroic**.
 - **Legacy Rewards (Optional Quest XP & Corpse Money):** Corpse copper/silver/gold scales automatically toward WotLK baselines via the startup `BaseGold` median table (enabled by default), while optional `QuestXP.dbc` scaling keeps legacy quests rewarding during leveling and converts scaled XP into bonus gold at Level 80.
 
-> **Balancing Note (v2.1.1):** Tuning is geared toward WotLK endgame progression (ICC / Ruby Sanctum gear level). If the default difficulty doesn't fit your playstyle, everything can be customized via `mod_global_scaling.conf`—increase multipliers for a tougher challenge, or lower them (even below `1.0`) to tailor the experience to your liking.
+> **Balancing Note (v2.1.1):** Following the recent v2.1.1 updates, the scaling architecture has reached near-complete standardization (barring any undiscovered bugs). To avoid disrupting existing setups—especially for users who prefer using **Global Multipliers** to increase or decrease difficulty, the current overworld, instance, and raid multiplier configuration will serve as a default "not too easy, not too hard" baseline geared toward WotLK endgame progression (ICC / Ruby Sanctum gear level). These defaults will remain unchanged unless, of course, an even better architecture is developed.
+>
+> From there, feel free to handle final balancing however you see fit via `mod_global_scaling.conf`—increase multipliers for a tougher challenge, or lower them (even below `1.0`) to tailor the experience to your liking.
 
 ---
 
