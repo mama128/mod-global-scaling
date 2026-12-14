@@ -4516,6 +4516,7 @@ void Global_Scaling_UnitScript::ModifyHealReceived(Unit* target, Unit* healer, u
     bool isActivelyScaled = false;
     float intrinsicHealScale = 1.0f;
     float intrinsicCoreSpellScale = 1.0f;
+    uint32 nativeLevel = 1;
     {
         std::shared_lock<std::shared_mutex> lock(GlobalScaleConfig::CacheMutex);
         auto itCache = GlobalScaleConfig::creatureBaseStatsCache.find(guid);
@@ -4524,6 +4525,7 @@ void Global_Scaling_UnitScript::ModifyHealReceived(Unit* target, Unit* healer, u
             isActivelyScaled = (GlobalScaleConfig::scaledCreatures.count(guid) > 0) || (itCache->second.AppliedRevision != 0);
             intrinsicHealScale = itCache->second.IntrinsicHealScale;
             intrinsicCoreSpellScale = itCache->second.IntrinsicCoreSpellScale;
+            nativeLevel = itCache->second.NativeLevel;
         }
     }
     if (!isActivelyScaled)
@@ -4567,6 +4569,92 @@ void Global_Scaling_UnitScript::ModifyHealReceived(Unit* target, Unit* healer, u
     bool isCoreLevelScaled = spellInfo && ((spellInfo->Attributes & 0x00080000u) != 0);
     float dynamicScale = isCoreLevelScaled ? std::max(1.0f, intrinsicCoreSpellScale) : std::max(1.0f, intrinsicHealScale);
     float totalHealMult = hasCustomHeal ? customHealMult : (dynamicScale * rankHealMult);
+
+    // Strip core RealPointsPerLevel inflation proportionally on direct heals and HoTs
+    if (!hasCustomHeal && !isCoreLevelScaled && spellInfo)
+    {
+        uint32 nativeDirectHeal = 0;
+        uint32 scaledDirectHeal = 0;
+        bool hasDirectRppl = false;
+
+        uint32 nativePeriodicHeal = 0;
+        uint32 scaledPeriodicHeal = 0;
+        bool hasPeriodicRppl = false;
+
+        auto calcLevelBonus = [&](uint32 lvl, float rppl) -> int32
+        {
+            int32 calcLvl = static_cast<int32>(lvl);
+            if (spellInfo->MaxLevel > 0 && calcLvl > static_cast<int32>(spellInfo->MaxLevel))
+                calcLvl = static_cast<int32>(spellInfo->MaxLevel);
+            else if (calcLvl < static_cast<int32>(spellInfo->BaseLevel))
+                calcLvl = static_cast<int32>(spellInfo->BaseLevel);
+            calcLvl -= static_cast<int32>(spellInfo->SpellLevel);
+            return calcLvl > 0 ? static_cast<int32>(calcLvl * rppl) : 0;
+        };
+
+        for (uint8 i = 0; i < MAX_SPELL_EFFECTS; ++i)
+        {
+            bool isDirect = (spellInfo->Effects[i].Effect == SPELL_EFFECT_HEAL);
+            bool isPeriodic = (spellInfo->Effects[i].ApplyAuraName == SPELL_AURA_PERIODIC_HEAL);
+            if (!isDirect && !isPeriodic)
+                continue;
+
+            int32 bp = spellInfo->Effects[i].BasePoints + 1;
+            int32 maxBp = spellInfo->Effects[i].BasePoints + static_cast<int32>(spellInfo->Effects[i].DieSides);
+            int32 effHeal = std::max(bp, maxBp);
+            int32 scaledEffHeal = effHeal;
+
+            if (spellInfo->Effects[i].RealPointsPerLevel > 0.0f)
+            {
+                if (isDirect)
+                    hasDirectRppl = true;
+                else
+                    hasPeriodicRppl = true;
+
+                effHeal += calcLevelBonus(nativeLevel, spellInfo->Effects[i].RealPointsPerLevel);
+                scaledEffHeal += calcLevelBonus(creature->GetLevel(), spellInfo->Effects[i].RealPointsPerLevel);
+            }
+
+            if (isDirect)
+            {
+                if (effHeal > 0)
+                    nativeDirectHeal += static_cast<uint32>(effHeal);
+                if (scaledEffHeal > 0)
+                    scaledDirectHeal += static_cast<uint32>(scaledEffHeal);
+            }
+            else
+            {
+                if (effHeal > 0)
+                    nativePeriodicHeal += static_cast<uint32>(effHeal);
+                if (scaledEffHeal > 0)
+                    scaledPeriodicHeal += static_cast<uint32>(scaledEffHeal);
+            }
+        }
+
+        if (hasDirectRppl || hasPeriodicRppl)
+        {
+            bool useDirect = (scaledDirectHeal > 0 && scaledPeriodicHeal == 0);
+            if (scaledDirectHeal > 0 && scaledPeriodicHeal > 0)
+            {
+                // Hybrid direct + HoT spell (e.g., Regrowth): pick the bucket closest in ratio to addhealth
+                float val = static_cast<float>(addhealth);
+                float dRef = static_cast<float>(scaledDirectHeal);
+                float pRef = static_cast<float>(scaledPeriodicHeal);
+                float directDist = std::max(val, dRef) / std::max(1.0f, std::min(val, dRef));
+                float periodicDist = std::max(val, pRef) / std::max(1.0f, std::min(val, pRef));
+                useDirect = (directDist <= periodicDist);
+            }
+
+            bool chosenHasRppl = useDirect ? hasDirectRppl : hasPeriodicRppl;
+            uint32 chosenNative = useDirect ? nativeDirectHeal : nativePeriodicHeal;
+            uint32 chosenScaled = useDirect ? scaledDirectHeal : scaledPeriodicHeal;
+
+            if (chosenHasRppl && chosenNative > 0 && chosenScaled > chosenNative)
+            {
+                addhealth = std::max<uint32>(1u, static_cast<uint32>(static_cast<float>(addhealth) * (static_cast<float>(chosenNative) / static_cast<float>(chosenScaled))));
+            }
+        }
+    }
 
     if (totalHealMult != 1.0f)
         addhealth = static_cast<uint32>(addhealth * totalHealMult);
