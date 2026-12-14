@@ -4,6 +4,16 @@ All notable changes to **`mod-global-scaling`** are documented in this file.
 
 ---
 
+## [2.1.1] - 2026-12-14
+
+### Fixed
+- **Dynamic `CastCustomSpell` direct damage double-dipping (`ModifySpellDamageTaken`):** Prevented re-scaling of runtime-injected damage on zero-base `Spell.dbc` carrier spells (`BasePoints <= 0`, `maxBp <= 1`, `RealPointsPerLevel <= 0`) and known cleave/echo procs (**Blade Flurry** `22482`, **Sweeping Strikes** `12723` / `26654`) that copy already-scaled hits onto secondary targets.
+- **Dynamic `CastCustomSpell` periodic damage double-dipping (`ModifyPeriodicDamageAurasTick`):** Applied the same zero-base carrier safeguard to periodic-echo auras (e.g., **Deep Wounds** `12721`, **Ignite** `12654`) computed from already-scaled hits/crits, while preserving priority for explicit `CustomDamageSpells` and `CustomMeleeSpells` config overrides.
+- **Per-spawn memory leak in delayed attackable watcher (`OnCreatureAddWorld`):** Replaced the self-capturing `std::shared_ptr` lambda with `GlobalScaleConfig::ScheduleAttackableSync` to eliminate reference-cycle retention and unused capture warnings.
+- **Compiler warnings & revert cache consistency (`OnUnitEnterCombat`, `ApplyScalingToCreature`):** Removed dead variables in `OnUnitEnterCombat` and reset `CachedBaseStats::ScaledScale` to `OriginalScale` when reverting scaling on ineligible creatures.
+
+---
+
 ## [2.1.0] - 2026-12-13
 
 ### Added
