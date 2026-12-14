@@ -31,7 +31,7 @@ When installing this module with the default configuration (`mod_global_scaling.
 - **World Bosses (Kazzak, Doomwalker, Azuregos, Dragons of Nightmare):** Individually overridden to Level 83 Skull Bosses calibrated toward **Icecrown Citadel 25-Man Heroic / Ruby Sanctum 25-Man Heroic**.
 - **Legacy Rewards (Optional Quest XP & Corpse Money):** Corpse copper/silver/gold scales automatically toward WotLK baselines via the startup `BaseGold` median table (enabled by default), while optional `QuestXP.dbc` scaling keeps legacy quests rewarding during leveling and converts scaled XP into bonus gold at Level 80.
 
-> **Balancing Note (v2.1.0):** Tuning is geared toward WotLK endgame progression (ICC / Ruby Sanctum gear level). If the default difficulty doesn't fit your playstyle, everything can be customized via `mod_global_scaling.conf`—increase multipliers for a tougher challenge, or lower them (even below `1.0`) to tailor the experience to your liking.
+> **Balancing Note (v2.1.1):** Tuning is geared toward WotLK endgame progression (ICC / Ruby Sanctum gear level). If the default difficulty doesn't fit your playstyle, everything can be customized via `mod_global_scaling.conf`—increase multipliers for a tougher challenge, or lower them (even below `1.0`) to tailor the experience to your liking.
 
 ---
 
@@ -297,9 +297,10 @@ All module commands are grouped under `.gscaling`:
 3. Copy `mod_global_scaling.conf.dist` to your server's `configs/modules/` directory and rename it to `mod_global_scaling.conf`.
 4. Start `worldserver` and customize `mod_global_scaling.conf` to fit your server's balance preferences.
 
-### Upgrading from `v1.x` or `v2.0.0` to `v2.1.0`
+### Upgrading from `v1.x` or `v2.0.0` to `v2.1.1`
 - **From `v1.x`:** Replace your active `configs/modules/mod_global_scaling.conf` with a fresh copy of `mod_global_scaling.conf.dist` (legacy `MinNativeLevel`, `CatchUp.*`, and `Exponent.*.{HP|Mana|Damage|Armor}` keys were removed, and `.Gold` multipliers were recalibrated for the `BaseGold` table), then re-apply any custom overrides.
 - **From `v2.0.0`:** Copy the new `GlobalScaling.QuestXP.*` and `GlobalScaling.Gold.*` blocks into your active `mod_global_scaling.conf`, and bring Overworld/Instance `.Gold` multipliers in line with `mod_global_scaling.conf.dist` (`1.0`–`2.0` defaults).
+- **From `v2.1.0`:** No `.conf` changes required—simply pull the latest C++ source and recompile.
 
 ---
 
