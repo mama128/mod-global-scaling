@@ -264,6 +264,18 @@ All module commands are grouped under `.gscaling`:
 
 <br>
 
+<img width="4096" height="2012" alt="B1" src="https://github.com/user-attachments/assets/0dcdcfc5-f9b3-4f0c-ad9b-5cc83eadafc2" />
+<img width="4095" height="2015" alt="B2" src="https://github.com/user-attachments/assets/a7077b22-3237-4b32-ac7a-4102be72c09d" />
+<img width="4089" height="2011" alt="B3" src="https://github.com/user-attachments/assets/eb5e16b2-26e3-45d1-8843-a28cf421d7e0" />
+<img width="4096" height="2016" alt="B4" src="https://github.com/user-attachments/assets/1fe5eee7-08e3-4bcc-9a51-242a61da088b" />
+<img width="4095" height="2012" alt="B5" src="https://github.com/user-attachments/assets/59b11cfd-ea41-47e1-9260-aacfcfdb5bcc" />
+<img width="4096" height="2009" alt="B6" src="https://github.com/user-attachments/assets/62fca0b1-fd6a-407a-9e01-acbc1ea0f0bd" />
+<img width="4096" height="2015" alt="B7" src="https://github.com/user-attachments/assets/962516e9-d6b6-460c-ab1f-cf25c6f21022" />
+<img width="4090" height="2022" alt="B8" src="https://github.com/user-attachments/assets/1ec0e0e3-d567-4249-bad3-fab22aade5b1" />
+<img width="4091" height="2011" alt="B9" src="https://github.com/user-attachments/assets/7f7f316b-412a-4509-960f-06a9848b027b" />
+<img width="4096" height="2016" alt="B10" src="https://github.com/user-attachments/assets/a096aa9a-5995-46dd-8d07-d965f996242e" />
+<img width="4090" height="2010" alt="B11" src="https://github.com/user-attachments/assets/872ccac9-0b37-4928-8ca0-158fe20380ee" />
+<img width="4094" height="2020" alt="B12" src="https://github.com/user-attachments/assets/136f0de9-e8e9-4c02-b9b7-e2bb0a9c0f6a" />
 <img width="3686" height="1944" alt="Sans titreaaAAAAAAAAAA" src="https://github.com/user-attachments/assets/954379ee-40b4-47da-a316-eacda42aca72" />
 <img width="3686" height="1944" alt="Sans titreaaAAAAAAAAA" src="https://github.com/user-attachments/assets/70fedfdf-2dda-45ce-9de3-f3a4ba56066e" />
 <img width="4096" height="2160" alt="Sans titreaaAAAAAAAA" src="https://github.com/user-attachments/assets/43590c36-2297-4594-84b2-02e3898f2874" />
