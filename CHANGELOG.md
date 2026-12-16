@@ -10,6 +10,7 @@ All notable changes to **`mod-global-scaling`** are documented in this file.
 ### Fixed
 - **Scripted Boss Scaling Resilience (e.g., Halazzi in Zul'Aman):** Added a lightweight player-side scaling watchdog (`SchedulePlayerScalingWatchdog` on `player->m_Events`, tracked via `activePlayerWatchdogs`) that periodically scans nearby creatures (`UpdateDistance`, clamped to `100–250 yd`) to catch bosses whose `Reset()` or `KillAllEvents(false)` reverts stats or clears creature-side timers before combat.
 - **Periodic Check Re-Arming:** `RefreshCreaturesInRange` now re-arms `SchedulePeriodicCheck` after applying scaling, keeping periodic monitoring active after `.gscaling update`, map transitions, and live config/command refreshes.
+- **Combat & Aura-Safe Visual Scale Handling:** Prevented `SchedulePeriodicCheck` and `ApplyScalingToCreature` from overwriting `OBJECT_FIELD_SCALE_X` during combat, on creatures without a `SizeOverride`, or while `SPELL_AURA_MOD_SCALE`, `SPELL_AURA_TRANSFORM`, or `SPELL_AURA_MOD_SHAPESHIFT` auras are active—fixing size rubber-banding on phase/buff bosses such as *Halazzi* and *Hex Lord Malacrass*.
 - **Heal & HoT `RealPointsPerLevel` Anti-Double-Dipping:** Extended proportional core `RealPointsPerLevel` inflation stripping (`nativeHeal / scaledHeal`) to `ModifyHealReceived` for direct heals (`SPELL_EFFECT_HEAL`), HoTs (`SPELL_AURA_PERIODIC_HEAL`), and hybrid direct + HoT spells (e.g., *Regrowth*), achieving full parity with `ModifySpellDamageTaken` and `ModifyPeriodicDamageAurasTick`.
 
 ---
