@@ -128,6 +128,8 @@ Fine-tune specific encounters without recompiling:
   - **Instances (`SizeOverride.Maps`):** Multiplies the visual model scale of trash mobs and bosses per dungeon/raid instance (`MapID`). In Vanilla World of Warcraft, low-level dungeons (such as *Ragefire Chasm* or *The Deadmines*) natively feature much smaller creature and boss models compared to high-level endgame instances. This setting lets you scale up their physical presence so they look as intimidating as their new Level 80 endgame stats.
   - **Creatures (`SizeOverride.Creatures`):** Multiplies the visual size of a specific creature or boss by its `EntryID`, taking absolute priority over both map-wide and overworld settings.
   - **Automatic Friendly & Reputation NPC Protection (`SizeOverride.AffectFriendlyNPCs = 0`):** By default, friendly Alliance/Horde NPCs, Sanctuary/City citizens, Quest Givers, Vendors, Trainers, Guards, and Reputation-gated factions (e.g., *Timbermaw Hold*, *Sons of Hodir*, *The Oracles*, *Sporeggar*, *Aldor/Scryers*) keep their original `1.0x` visual size while still receiving full Level 80 combat stat scaling. Hostile monsters, including enemies killed for reputation, are resized normally.
+  - **Combat & Aura-Safe Size Preservation:** Visual scale overrides are never forced during combat or while dynamic size/transform/shapeshift auras (`SPELL_AURA_MOD_SCALE`, `SPELL_AURA_TRANSFORM`, `SPELL_AURA_MOD_SHAPESHIFT`) are active, preventing size rubber-banding on phase-changing or buff-stealing bosses (such as *Halazzi* and *Hex Lord Malacrass*).
+
 
 ### 7. Custom Creature Rank Overrides & Dynamic Overworld Promotion
 
