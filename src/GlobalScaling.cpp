@@ -469,6 +469,14 @@ namespace GlobalScaleConfig
             baseStats.MeleeAP = creature->GetUInt32Value(UNIT_FIELD_ATTACK_POWER);
             baseStats.RangedAP = creature->GetUInt32Value(UNIT_FIELD_RANGED_ATTACK_POWER);
 
+            // AzerothCore's Creature::SelectLevel does not call UpdateDamagePhysical(RANGED_ATTACK),
+            // leaving UNIT_FIELD_MINRANGEDDAMAGE/MAXRANGEDDAMAGE at 0.0f on spawn.
+            if ((baseStats.MinRangedDmg <= 0.0f || baseStats.MaxRangedDmg <= 0.0f) && baseStats.MinDmg > 0.0f)
+            {
+                baseStats.MinRangedDmg = baseStats.MinDmg;
+                baseStats.MaxRangedDmg = std::max(baseStats.MinDmg, baseStats.MaxDmg);
+            }
+
             baseStats.OriginalMaxHealth = liveHP;
             baseStats.ScaledMaxHealth = liveHP;
             baseStats.OriginalMaxMana = creature->GetMaxPower(POWER_MANA);
@@ -4293,14 +4301,16 @@ void Global_Scaling_UnitScript::ModifySpellDamageTaken(Unit* target, Unit* attac
         std::shared_lock<std::shared_mutex> lock(GlobalScaleConfig::CacheMutex);
         isScaled = GlobalScaleConfig::scaledCreatures.count(guid) > 0;
     }
-    if (!isScaled && creature->IsAlive() && !creature->isDead())
+     if (!isScaled && creature->IsAlive() && !creature->isDead())
     {
         GlobalScaleConfig::ApplyScalingToCreature(creature, false);
     }
 
     bool isActivelyScaled = false;
+    float intrinsicDmgScale = 1.0f;
     float intrinsicSpellScale = 1.0f;
     float intrinsicCoreSpellScale = 1.0f;
+    float scaledMinDmg = 0.0f;
     uint32 nativeLevel = 1;
     bool isMeleeScaledUp = false;
     {
@@ -4309,12 +4319,15 @@ void Global_Scaling_UnitScript::ModifySpellDamageTaken(Unit* target, Unit* attac
         if (itCache != GlobalScaleConfig::creatureBaseStatsCache.end())
         {
             isActivelyScaled = (GlobalScaleConfig::scaledCreatures.count(guid) > 0) || (itCache->second.AppliedRevision != 0);
+            intrinsicDmgScale = itCache->second.IntrinsicDmgScale;
             intrinsicSpellScale = itCache->second.IntrinsicSpellScale;
             intrinsicCoreSpellScale = itCache->second.IntrinsicCoreSpellScale;
+            scaledMinDmg = itCache->second.ScaledMinDmg;
             nativeLevel = itCache->second.NativeLevel;
             isMeleeScaledUp = (itCache->second.ScaledMinDmg > itCache->second.MinDmg * 1.05f);
         }
     }
+
     if (!isActivelyScaled)
         return;
 
@@ -4323,8 +4336,10 @@ void Global_Scaling_UnitScript::ModifySpellDamageTaken(Unit* target, Unit* attac
 
     bool isEnabled = true;
     bool hasCustomOverride = false;
+
     float customSpellMult = 1.0f;
     float rankMult = 1.0f;
+    float rankDmgMult = 1.0f;
     float elementalWeaponSpellMult = 0.38f;
 
     {
@@ -4358,14 +4373,16 @@ void Global_Scaling_UnitScript::ModifySpellDamageTaken(Unit* target, Unit* attac
                             customSpellMult = itMelee->second;
                             hasCustomOverride = true;
                         }
-                    }
+                      }
                 }
             }
 
             if (!hasCustomOverride)
             {
+
                 GlobalScaleConfig::CreatureScaleContext ctx = GlobalScaleConfig::GetCreatureScaleContext(creature, creature->GetCreatureTemplate(), hasDynRankOverride, dynRankOverride);
                 rankMult = ctx.Mults.Spell;
+                rankDmgMult = ctx.Mults.Damage;
             }
         }
     }
@@ -4374,6 +4391,8 @@ void Global_Scaling_UnitScript::ModifySpellDamageTaken(Unit* target, Unit* attac
 
     bool isWeaponBasedSpell = false;
     bool usesSpellSchoolForWeaponDmg = false;
+    bool isRangedWeaponSchoolSpell = false;
+    bool isShieldSchoolSpell = false;
     int32 nativeSpellDmg = 0;
     int32 scaledSpellDmg = 0;
     bool hasRealPointsPerLevel = false;
@@ -4391,10 +4410,15 @@ void Global_Scaling_UnitScript::ModifySpellDamageTaken(Unit* target, Unit* attac
                 return;
         }
 
-        // Ranged abilities requiring a weapon already use scaled weapon damage inside Spell::EffectSchoolDMG
+        // Physical ranged weapon SCHOOL_DAMAGE (e.g., Throw 10277, Shoot 6660) and Shield attacks
+        // (e.g., Shield Slam 8242, Shield Bash) are mitigated by armor like melee hits.
         if (spellInfo->DmgClass == SPELL_DAMAGE_CLASS_RANGED && spellInfo->EquippedItemClass == 2)
         {
-            isWeaponBasedSpell = true;
+            isRangedWeaponSchoolSpell = true;
+        }
+        else if (spellInfo->EquippedItemClass == 4 && (spellInfo->EquippedItemSubClassMask & (1 << 6)) != 0)
+        {
+            isShieldSchoolSpell = true;
         }
 
         for (uint8 i = 0; i < MAX_SPELL_EFFECTS; ++i)
@@ -4492,12 +4516,28 @@ void Global_Scaling_UnitScript::ModifySpellDamageTaken(Unit* target, Unit* attac
         if (elementalWeaponSpellMult != 1.0f)
             damage = static_cast<int32>(damage * elementalWeaponSpellMult);
     }
+
     else if (!isWeaponBasedSpell)
     {
         // 0x00080000u = bit 19 (SPELL_ATTR0_SCALES_WITH_CREATURE_LEVEL / legacy SPELL_ATTR0_LEVEL_DAMAGE_CALCULATION)
         bool isCoreLevelScaled = spellInfo && ((spellInfo->Attributes & 0x00080000u) != 0);
-        float dynamicScale = isCoreLevelScaled ? std::max(1.0f, intrinsicCoreSpellScale) : std::max(1.0f, intrinsicSpellScale);
-        float totalSpellMult = dynamicScale * rankMult;
+
+        // Guard against double-dipping if a core-scripted ranged SCHOOL_DAMAGE spell already injected
+        // scaled RANGED_ATTACK weapon damage (whereas Throw 10277 / Shoot 6660 enter unscaled).
+        if (isRangedWeaponSchoolSpell && isMeleeScaledUp && !isCoreLevelScaled &&
+            scaledMinDmg > 0.0f && damage >= static_cast<int32>(scaledMinDmg * 0.25f) &&
+            damage > nativeSpellDmg * 3)
+        {
+            return;
+        }
+
+        bool isPhysicalSchool = spellInfo && ((spellInfo->SchoolMask & SPELL_SCHOOL_MASK_NORMAL) != 0);
+        bool usePhysicalWeaponScaling = isPhysicalSchool && (isRangedWeaponSchoolSpell || isShieldSchoolSpell);
+
+        float dynamicScale = isCoreLevelScaled
+            ? std::max(1.0f, intrinsicCoreSpellScale)
+            : std::max(1.0f, usePhysicalWeaponScaling ? intrinsicDmgScale : intrinsicSpellScale);
+        float totalSpellMult = dynamicScale * (usePhysicalWeaponScaling ? rankDmgMult : rankMult);
 
         // Strip core RealPointsPerLevel inflation proportionally (preserves random rolls & tank mitigation)
         if (!isCoreLevelScaled && hasRealPointsPerLevel && nativeSpellDmg > 0 && scaledSpellDmg > nativeSpellDmg)
@@ -4514,6 +4554,7 @@ void Global_Scaling_UnitScript::ModifySpellDamageTaken(Unit* target, Unit* attac
                 damage = static_cast<int32>(damage * totalSpellMult);
         }
     }
+
 }
 
 void Global_Scaling_UnitScript::ModifyPeriodicDamageAurasTick(Unit* target, Unit* attacker, uint32& damage, SpellInfo const* spellInfo)
