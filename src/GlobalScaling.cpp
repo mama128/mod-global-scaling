@@ -2338,10 +2338,17 @@ namespace GlobalScaleConfig
         }
 
         if (!damageOnly && !isTrigger)
+
         {
             float targetScale = baseStats.OriginalScale * scaleMult;
             if (targetScale > 0.0f)
             {
+                bool hasDynamicScaleAura = creature->HasAuraType(SPELL_AURA_MOD_SCALE) ||
+                                           creature->HasAuraType(SPELL_AURA_TRANSFORM) ||
+                                           creature->HasAuraType(SPELL_AURA_MOD_SHAPESHIFT);
+                bool hasActiveOrPreviousSizeOverride = (std::abs(scaleMult - 1.0f) > 0.0001f) ||
+                                                       (std::abs(baseStats.ScaledScale - baseStats.OriginalScale) > 0.0001f);
+
                 {
                     std::unique_lock<std::shared_mutex> lock(CacheMutex);
                     auto it = creatureBaseStatsCache.find(creatureGuid);
@@ -2349,7 +2356,12 @@ namespace GlobalScaleConfig
                         it->second.ScaledScale = targetScale;
                 }
 
-                if (std::abs(creature->GetFloatValue(OBJECT_FIELD_SCALE_X) - targetScale) > 0.0001f)
+                bool allowScaleWrite = hasActiveOrPreviousSizeOverride &&
+                                       !hasDynamicScaleAura &&
+                                       (!creature->IsInCombat() || !alreadyScaled);
+
+                if (allowScaleWrite &&
+                    std::abs(creature->GetFloatValue(OBJECT_FIELD_SCALE_X) - targetScale) > 0.0001f)
                 {
                     creature->SetObjectScale(targetScale);
                 }
@@ -2478,6 +2490,8 @@ namespace GlobalScaleConfig
                     uint32 cachedAppliedBaseLevel = 0;
                     uint32 cachedVisualRank = 0;
                     uint32 cachedVisualFlags = 0;
+
+                    float cachedOriginalScale = 0.0f;
                     float cachedScaledScale = 0.0f;
 
                     {
@@ -2496,6 +2510,7 @@ namespace GlobalScaleConfig
                                 cachedVisualFlags = baseStats.VisualTypeFlags;
                                 cachedAppliedBaseLevel = baseStats.AppliedBaseLevel;
                                 hasCustomBaseLevel = baseStats.HasCustomBaseLevel;
+                                cachedOriginalScale = baseStats.OriginalScale;
                                 cachedScaledScale = baseStats.ScaledScale;
 
                                 if (baseStats.Entry != creature->GetCreatureTemplate()->Entry)
@@ -2573,22 +2588,26 @@ namespace GlobalScaleConfig
                         }
                     }
 
-                    if ((isEnabled && (!isScaled || revisionChanged || leftFollowRadius || instanceLeaderChanged)) || (!isEnabled && isScaled)) {
+                   if ((isEnabled && (!isScaled || revisionChanged || leftFollowRadius || instanceLeaderChanged)) || (!isEnabled && isScaled)) {
                         ApplyScalingToCreature(creature, false);
                     } else if (isEnabled && isScaled) {
                         if (visualEnabled && visualOverridden) {
                             SyncVisualRankToNearbyPlayers(creature, cachedVisualRank, cachedVisualFlags, false);
                         }
 
-                        if (!creature->IsTrigger() && cachedScaledScale > 0.0f &&
-                            std::abs(creature->GetFloatValue(OBJECT_FIELD_SCALE_X) - cachedScaledScale) > 0.001f)
-                        {
-                            creature->SetObjectScale(cachedScaledScale);
-                        }
-
                         if (creature->IsInCombat()) {
                             ApplyScalingToCreature(creature, true);
                         } else if (!IsPlayerOwnedOrControlled(creature) && creature->IsAlive() && !creature->isDead()) {
+                            bool hasSizeOverride = (cachedScaledScale > 0.0f) && (std::abs(cachedScaledScale - cachedOriginalScale) > 0.001f);
+                            if (!creature->IsTrigger() && hasSizeOverride &&
+                                !creature->HasAuraType(SPELL_AURA_MOD_SCALE) &&
+                                !creature->HasAuraType(SPELL_AURA_TRANSFORM) &&
+                                !creature->HasAuraType(SPELL_AURA_MOD_SHAPESHIFT) &&
+                                std::abs(creature->GetFloatValue(OBJECT_FIELD_SCALE_X) - cachedScaledScale) > 0.001f)
+                            {
+                                creature->SetObjectScale(cachedScaledScale);
+                            }
+
                             if (creature->GetHealth() < creature->GetMaxHealth())
                             {
                                 if (creature->IsSummon() || creature->IsPet() || creature->IsGuardian() || !creature->GetCharmerOrOwnerGUID().IsEmpty())
