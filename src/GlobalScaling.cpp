@@ -351,6 +351,7 @@ namespace GlobalScaleConfig
 
     std::unordered_set<uint64> scaledCreatures;
     std::unordered_set<uint64> activePeriodicChecks;
+    std::unordered_set<uint64> activePlayerWatchdogs;
     std::unordered_map<uint64, CachedBaseStats> creatureBaseStatsCache;
     // Clean per-entry native stat reference (protected by CacheMutex)
     std::unordered_map<uint32, CachedBaseStats> templateNativeStatsCache;
@@ -1335,7 +1336,10 @@ namespace GlobalScaleConfig
         for (Creature* creature : creatures)
         {
             if (creature && creature->IsAlive() && !creature->isDead() && ApplyScalingToCreature(creature, false, forceVisualSync))
+            {
+                SchedulePeriodicCheck(creature);
                 updatedCount++;
+            }
         }
 
         return updatedCount;
@@ -2649,6 +2653,155 @@ namespace GlobalScaleConfig
         ), creature->m_Events.CalculateTime(500));
     }
 
+    void SchedulePlayerScalingWatchdog(Player* player)
+    {
+        if (!player || !player->IsInWorld() || !player->GetSession())
+            return;
+
+        uint64 playerGuid = player->GetGUID().GetRawValue();
+
+        {
+            std::shared_lock<std::shared_mutex> lock(CacheMutex);
+            if (activePlayerWatchdogs.count(playerGuid) > 0)
+                return;
+        }
+
+        {
+            std::unique_lock<std::shared_mutex> lock(CacheMutex);
+            activePlayerWatchdogs.insert(playerGuid);
+        }
+
+        uint32 watchdogInterval = 2000;
+        {
+            std::shared_lock<std::shared_mutex> configLock(ConfigRWLock);
+            watchdogInterval = std::max<uint32>(2000u, PeriodicCheckInterval * 2u);
+        }
+
+        player->m_Events.AddEvent(new GlobalScalingBasicEvent(
+            [player, playerGuid]()
+            {
+                {
+                    std::unique_lock<std::shared_mutex> lock(CacheMutex);
+                    activePlayerWatchdogs.erase(playerGuid);
+                }
+
+                if (!player || !player->IsInWorld() || !player->GetSession())
+                    return;
+
+                Map* map = player->FindMap();
+                if (!map)
+                {
+                    SchedulePlayerScalingWatchdog(player);
+                    return;
+                }
+
+                uint32 mapId = map->GetId();
+                bool isRaid = map->IsRaid() && (mapId != 229);
+                bool isDungeon = !isRaid && (map->IsNonRaidDungeon() || mapId == 229);
+
+                bool isEnabled = true;
+                bool affectDungeons = true;
+                bool affectRaids = true;
+                bool isExcludedMap = false;
+                float scanRadius = 150.0f;
+
+                {
+                    std::shared_lock<std::shared_mutex> configLock(ConfigRWLock);
+                    isEnabled = Enable;
+                    affectDungeons = AffectDungeons;
+                    affectRaids = AffectRaids;
+                    isExcludedMap = (ExcludedMaps.count(mapId) > 0);
+                    scanRadius = std::clamp(UpdateDistance, 100.0f, 250.0f);
+                }
+
+                bool envEligible = !isExcludedMap && (!isDungeon || affectDungeons) && (!isRaid || affectRaids);
+                if (!isExcludedMap)
+                {
+                    uint64 currentRevision = ScalingRevision.load(std::memory_order_acquire);
+
+                    std::list<Creature*> creatures;
+                    Acore::AnyUnitInObjectRangeCheck check(player, scanRadius);
+                    Acore::CreatureListSearcher<Acore::AnyUnitInObjectRangeCheck> searcher(player, creatures, check);
+                    Cell::VisitObjects(player, searcher, scanRadius);
+
+                    for (Creature* creature : creatures)
+                    {
+                        if (!creature || !creature->IsAlive() || creature->isDead() || creature->IsCritter())
+                            continue;
+
+                        if (IsPlayerOwnedOrControlled(creature))
+                            continue;
+
+                        CreatureTemplate const* cInfo = creature->GetCreatureTemplate();
+                        if (!cInfo)
+                            continue;
+
+                        uint64 cGuid = creature->GetGUID().GetRawValue();
+                        bool isScaled = false;
+                        bool hasPeriodic = false;
+                        bool entryChanged = false;
+                        bool revisionChanged = false;
+                        bool statsReverted = false;
+
+                        {
+                            std::shared_lock<std::shared_mutex> lock(CacheMutex);
+                            isScaled = (scaledCreatures.count(cGuid) > 0);
+                            hasPeriodic = (activePeriodicChecks.count(cGuid) > 0);
+
+                            if (isScaled)
+                            {
+                                auto itBase = creatureBaseStatsCache.find(cGuid);
+                                if (itBase != creatureBaseStatsCache.end())
+                                {
+                                    CachedBaseStats const& baseStats = itBase->second;
+
+                                    if (baseStats.Entry != cInfo->Entry)
+                                    {
+                                        entryChanged = true;
+                                    }
+                                    else if (baseStats.AppliedRevision != currentRevision)
+                                    {
+                                        revisionChanged = true;
+                                    }
+                                    else if ((creature->GetMaxHealth() == baseStats.OriginalMaxHealth && baseStats.OriginalMaxHealth != baseStats.ScaledMaxHealth) ||
+                                             (creature->GetFloatValue(UNIT_FIELD_MINDAMAGE) <= baseStats.MinDmg * 1.05f && baseStats.ScaledMinDmg > baseStats.MinDmg * 1.1f) ||
+                                             (!creature->IsTrigger() && creature->GetLevel() == baseStats.SpawnLevel && baseStats.SpawnLevel != baseStats.ScaledLevel))
+                                    {
+                                        statsReverted = true;
+                                    }
+                                }
+                            }
+                        }
+
+                        if (entryChanged || statsReverted)
+                        {
+                            std::unique_lock<std::shared_mutex> lock(CacheMutex);
+                            scaledCreatures.erase(cGuid);
+                            isScaled = false;
+                        }
+
+                        if ((isEnabled && envEligible && (!isScaled || revisionChanged)) || (!isEnabled && isScaled))
+                        {
+                            if (ApplyScalingToCreature(creature, false))
+                                SchedulePeriodicCheck(creature);
+                        }
+                        else if (isEnabled && envEligible && isScaled && !hasPeriodic)
+                        {
+                            SchedulePeriodicCheck(creature);
+                        }
+                    }
+                }
+
+                SchedulePlayerScalingWatchdog(player);
+            },
+            [playerGuid]()
+            {
+                std::unique_lock<std::shared_mutex> lock(CacheMutex);
+                activePlayerWatchdogs.erase(playerGuid);
+            }
+        ), player->m_Events.CalculateTime(watchdogInterval));
+    }
+
 }
 
 Global_Scaling_WorldScript::Global_Scaling_WorldScript() : WorldScript("Global_Scaling_WorldScript") { }
@@ -2768,6 +2921,7 @@ void Global_Scaling_PlayerScript::OnPlayerLogin(Player* player)
     if (!player) return;
 
     GlobalScaleConfig::EnsureConfigLoaded();
+    GlobalScaleConfig::SchedulePlayerScalingWatchdog(player);
 
     bool shouldTrack = false;
     float refreshDist = 200.0f;
@@ -2808,6 +2962,11 @@ void Global_Scaling_PlayerScript::OnPlayerLogout(Player* player)
     if (!player) return;
 
     uint64 guid = player->GetGUID().GetRawValue();
+    {
+        std::unique_lock<std::shared_mutex> lock(GlobalScaleConfig::CacheMutex);
+        GlobalScaleConfig::activePlayerWatchdogs.erase(guid);
+    }
+
     if (GlobalScaleConfig::FollowPlayerTrackedGuid.load(std::memory_order_acquire) != guid)
         return;
 
@@ -2907,6 +3066,8 @@ void Global_Scaling_PlayerScript::OnPlayerMapChanged(Player* player)
     }
 
     GlobalScaleConfig::EnsureConfigLoaded();
+    GlobalScaleConfig::SchedulePlayerScalingWatchdog(player);
+
     bool enable, affectDungeons, affectRaids, followEnable, followOnlyAround;
     float followRadius = 200.0f;
     {
