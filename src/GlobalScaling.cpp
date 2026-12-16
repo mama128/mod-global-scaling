@@ -36,6 +36,7 @@
 #include "GossipDef.h"
 #include <cstring>
 #include "LootMgr.h"
+#include "TemporarySummon.h"
 
 using namespace Acore::ChatCommands;
 
@@ -551,7 +552,7 @@ namespace GlobalScaleConfig
         return nullptr;
     }
 
-    BaseStatsRatios ComputeClassLevelStatsRatios(Creature const* creature, CreatureTemplate const* cInfo, uint32 nativeLevel, uint32 targetLevel, StatExponents const& spellExps)
+    BaseStatsRatios ComputeClassLevelStatsRatios(Creature const* creature, CreatureTemplate const* cInfo, uint32 nativeLevel, uint32 targetLevel, StatExponents const& spellExps, uint32 nativeExpOverride)
     {
         BaseStatsRatios ratios;
         if (!creature || !cInfo)
@@ -560,7 +561,7 @@ namespace GlobalScaleConfig
         uint32 safeNativeLvl = std::max<uint32>(1u, nativeLevel);
         uint32 safeTargetLvl = std::max<uint32>(safeNativeLvl, targetLevel);
 
-        uint32 nativeExp = std::min<uint32>(cInfo->expansion, 2u);
+        uint32 nativeExp = std::min<uint32>(nativeExpOverride, 2u);
         uint32 targetExp = GetTargetExpansionForLevel(safeTargetLvl, nativeExp);
 
         // Native Level 80+ WotLK mobs stay at exact 1.0x intrinsic ratios
@@ -1606,11 +1607,73 @@ namespace GlobalScaleConfig
         if (creature->IsTrigger() || ((cInfo->flags_extra & 0x00000080) != 0))
             return true;
 
-        uint32 unitFlags = creature->GetUInt32Value(UNIT_FIELD_FLAGS);
+        uint32 unitFlags = creature->GetUInt32Value(UNIT_FIELD_FLAGS) | cInfo->unit_flags;
         if ((unitFlags & (UNIT_FLAG_NOT_SELECTABLE | UNIT_FLAG_NON_ATTACKABLE)) != 0)
             return true;
 
         return false;
+    }
+
+    // Prevents placeholder low-level triggers/hazards (e.g., Lv 1 boss vortices/traps) in higher-level
+    // encounters from scaling spells from a Lv 5 baseline while casting dungeon/raid-level spells.
+    void ResolveEffectiveNativeBaseline(Creature* creature, CreatureTemplate const* cInfo, Map const* map, bool isTrigger, bool isDungeon, bool isRaid, uint32 spawnLevel, uint32& outNativeLevel, uint32& outNativeExp)
+    {
+        outNativeLevel = std::max<uint32>(1u, spawnLevel);
+        outNativeExp   = std::min<uint32>(cInfo->expansion, 2u);
+
+        bool isUtilityOrTrigger = isTrigger || IsTriggerOrUtilityNPC(creature, cInfo);
+
+        // 1. Inherit native level & expansion from creature summoner (e.g., Zul'jin -> Feather Vortex)
+        if (TempSummon* tempSummon = creature->ToTempSummon())
+        {
+            if (Unit* summoner = tempSummon->GetSummonerUnit())
+            {
+                if (Creature const* summonerCreature = summoner->ToCreature())
+                {
+                    if (CreatureTemplate const* sInfo = summonerCreature->GetCreatureTemplate())
+                    {
+                        uint32 sNativeLvl = std::max<uint32>(1u, sInfo->maxlevel > 0 ? sInfo->maxlevel : sInfo->minlevel);
+                        uint32 sExp       = std::min<uint32>(sInfo->expansion, 2u);
+
+                        if (isUtilityOrTrigger || (outNativeLevel <= 10u && sNativeLvl >= 20u))
+                        {
+                            if (sNativeLvl > outNativeLevel)
+                                outNativeLevel = sNativeLvl;
+                            if (sExp > outNativeExp)
+                                outNativeExp = sExp;
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Fallback for static/unowned triggers and placeholder Lv 1-10 hazards inside Dungeons & Raids
+        if (map && (isDungeon || isRaid) && (isUtilityOrTrigger || (isRaid && outNativeLevel <= 10u)))
+        {
+            if (MapEntry const* mapEntry = map->GetEntry())
+            {
+                uint32 mapExp = std::min<uint32>(mapEntry->Expansion(), 2u);
+                if (mapExp > outNativeExp)
+                    outNativeExp = mapExp;
+
+                uint32 minInstanceLvl = 1u;
+                if (isRaid)
+                {
+                    if (mapExp == 2u)      minInstanceLvl = 80u;
+                    else if (mapExp == 1u) minInstanceLvl = 70u;
+                    else                   minInstanceLvl = 60u;
+                }
+                else
+                {
+                    bool isHeroic = (static_cast<uint32>(map->GetSpawnMode()) >= 1u);
+                    if (mapExp == 2u)      minInstanceLvl = isHeroic ? 80u : 70u;
+                    else if (mapExp == 1u) minInstanceLvl = isHeroic ? 70u : 60u;
+                }
+
+                if (minInstanceLvl > outNativeLevel)
+                    outNativeLevel = minInstanceLvl;
+            }
+        }
     }
 
     // Must be called while holding ConfigRWLock ONLY (never acquires any other lock)
@@ -2176,12 +2239,29 @@ namespace GlobalScaleConfig
 
         bool isTrigger = (ctx.EffectiveRank == RANK_TRIGGER) || creature->IsTrigger() || ((cInfo->flags_extra & 0x00000080) != 0);
 
+        uint32 effectiveNativeLevel = baseStats.SpawnLevel;
+        uint32 effectiveNativeExp = std::min<uint32>(cInfo->expansion, 2u);
+        ResolveEffectiveNativeBaseline(creature, cInfo, map, isTrigger, ctx.IsDungeon, ctx.IsRaid, baseStats.SpawnLevel, effectiveNativeLevel, effectiveNativeExp);
+
+        if (static_cast<int32>(effectiveNativeLevel) > targetLevel)
+        {
+            targetLevel = static_cast<int32>(effectiveNativeLevel);
+        }
+
+        StatExponents effectiveExponents = ctx.Exponents;
+        if (effectiveNativeExp != ctx.Expansion && effectiveNativeExp <= 2u)
+        {
+            std::shared_lock<std::shared_mutex> configLock(ConfigRWLock);
+            effectiveExponents = ExpansionExponents[effectiveNativeExp];
+        }
+
         BaseStatsRatios ratios = ComputeClassLevelStatsRatios(
             creature,
             cInfo,
-            baseStats.SpawnLevel,
+            effectiveNativeLevel,
             static_cast<uint32>(targetLevel),
-            ctx.Exponents);
+            effectiveExponents,
+            effectiveNativeExp);
 
         float intrinsicHpScale    = ratios.HP;
         float intrinsicManaScale  = ratios.Mana;
