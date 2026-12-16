@@ -566,7 +566,7 @@ GlobalScaling.CustomShieldSpells = ""
 # abilities that don't scale properly with standard Attack Power.
 # Format: "SpellID Multiplier,SpellID2 Multiplier2"
 # Example: GlobalScaling.CustomMeleeSpells = "8242 3.0"
-GlobalScaling.CustomMeleeSpells = "8242 100.0"
+GlobalScaling.CustomMeleeSpells = ""
 
 # ==============================================================================
 # VISUAL SIZE OVERRIDES (MAPS & OVERWORLD)
