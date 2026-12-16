@@ -309,7 +309,7 @@ All module commands are grouped under `.gscaling`:
 1. Clone or copy the `mod-global-scaling` folder into your AzerothCore `modules/` directory:
    ```bash
    cd /path/to/azerothcore-wotlk/modules
-   git clone [https://github.com/mama128/mod-global-scaling.git](https://github.com/mama128/mod-global-scaling.git) mod-global-scaling
+   git clone https://github.com/mama128/mod-global-scaling.git mod-global-scaling
 
    ```
 2. Re-run **CMake** and compile your AzerothCore solution.
