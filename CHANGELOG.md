@@ -25,6 +25,9 @@ All notable changes to **`mod-global-scaling`** are documented in this file.
 - Unified Dungeon / Raid / Battleground environment checks via a single `GetMapEnv` helper.
 - Prevented max-level quests from visually scaling in `SMSG_QUEST_QUERY_RESPONSE` when `GlobalScaling.QuestXP.AffectMaxLevel = 0`.
 
+### Fixed
+- **Temporary In-Combat MaxHealth Pool Scaling (e.g., Halazzi Split Phases):** Added `TempScaledMaxHealth` tracking in `CachedBaseStats` and a generic guard in `SchedulePeriodicCheck` so creatures whose scripts temporarily lower `MaxHealth` below `OriginalMaxHealth` during combat (without active max-HP auras) are scaled proportionally using `ScaledMaxHealth / OriginalMaxHealth` while preserving damage already taken and resetting cleanly on merge, revert, or out-of-combat ticks.
+
 ---
 
 ## [2.1.2] - 2026-12-16
