@@ -84,6 +84,30 @@ namespace
         return str.substr(first, last - first + 1);
     }
 
+    inline int32 SafeScaleInt32(int32 value, float mult)
+    {
+        if (value <= 0 || mult <= 0.0f)
+            return 0;
+
+        double scaled = static_cast<double>(value) * static_cast<double>(mult);
+        if (scaled >= 2100000000.0)
+            return 2100000000;
+
+        return std::max<int32>(1, static_cast<int32>(scaled));
+    }
+
+    inline uint32 SafeScaleUInt32(uint32 value, float mult)
+    {
+        if (value == 0 || mult <= 0.0f)
+            return 0u;
+
+        double scaled = static_cast<double>(value) * static_cast<double>(mult);
+        if (scaled >= 2100000000.0)
+            return 2100000000u;
+
+        return std::max<uint32>(1u, static_cast<uint32>(scaled));
+    }
+
     WorldPacket BuildCreatureQueryPacket(CreatureTemplate const* ci, uint32 entry, uint32 visualRank, uint32 visualTypeFlags, LocaleConstant loc_idx)
     {
         std::string Name = ci->Name;
@@ -195,6 +219,7 @@ namespace GlobalScaleConfig
     bool Enable = true;
     bool AffectDungeons = true;
     bool AffectRaids = true;
+    bool AffectBattlegroundsAndArena = false;
     uint32 BaseLevel = 80;
     uint32 DungeonBaseLevel = 80;
     uint32 RaidBaseLevel = 80;
@@ -237,6 +262,7 @@ namespace GlobalScaleConfig
     bool DynamicRankEnable = false;
     bool DynamicRankAffectDungeons = false;
     bool DynamicRankAffectRaids = false;
+    bool DynamicRankAffectBattlegroundsAndArena = false;
     bool DynamicRankAffectCityNPCs = false;
     bool DynamicRankPromoteNormalToElite = false;
     bool DynamicRankPromoteEliteToBoss = false;
@@ -299,11 +325,31 @@ namespace GlobalScaleConfig
     StatMults ExpansionMult[3];
     StatExponents ExpansionExponents[3];
 
+    inline void GetMapEnv(Map const* map, bool& isDungeon, bool& isRaid, bool& isBattleground)
+    {
+        isDungeon = false;
+        isRaid = false;
+        isBattleground = false;
+        if (!map)
+            return;
+
+        if (map->IsBattlegroundOrArena())
+        {
+            isBattleground = true;
+            return;
+        }
+
+        uint32 mapId = map->GetId();
+        isRaid = map->IsRaid() && (mapId != 229);
+        isDungeon = !isRaid && (map->IsDungeon() || mapId == 229);
+    }
+
     struct CachedBaseStats
     {
         uint32 Entry;
         uint32 NativeLevel;
         uint32 SpawnLevel;
+        uint32 EffectiveNativeLevel;
         uint32 ScaledLevel;
         uint32 AppliedBaseLevel;
         bool HasCustomBaseLevel;
@@ -321,15 +367,19 @@ namespace GlobalScaleConfig
         uint32 OriginalMaxMana;
         uint32 OriginalArmor;
         uint32 OriginalResistances[6];
-        uint32 OriginalStats[2];
         float OriginalScale;
         float ScaledScale;
         float ScaledMinDmg;
+        float IntrinsicHpScale;
         float IntrinsicDmgScale;
         float IntrinsicSpellScale;
         float IntrinsicCoreSpellScale;
         float IntrinsicDoTScale;
         float IntrinsicHealScale;
+        float CachedDamageMult;
+        float CachedSpellMult;
+        float CachedDoTMult;
+        float CachedHealMult;
         float EffectiveGoldMult;
         bool LootGoldScaled;
         uint32 VisualRank;
@@ -348,6 +398,7 @@ namespace GlobalScaleConfig
         std::string RankSource = "Native";
         bool IsDungeon = false;
         bool IsRaid = false;
+        bool IsBattleground = false;
     };
 
     std::unordered_set<uint64> scaledCreatures;
@@ -388,10 +439,15 @@ namespace GlobalScaleConfig
             if (itTpl != templateNativeStatsCache.end())
             {
                 CachedBaseStats clean = itTpl->second;
+                clean.EffectiveNativeLevel = clean.SpawnLevel;
                 clean.ScaledLevel = clean.SpawnLevel;
                 clean.AppliedBaseLevel = clean.SpawnLevel;
                 clean.HasCustomBaseLevel = false;
                 clean.AppliedRevision = 0;
+                clean.CachedDamageMult = 1.0f;
+                clean.CachedSpellMult = 1.0f;
+                clean.CachedDoTMult = 1.0f;
+                clean.CachedHealMult = 1.0f;
                 clean.EffectiveGoldMult = 1.0f;
                 clean.LootGoldScaled = false;
                 clean.VisualRank = queryTemplate->rank;
@@ -405,6 +461,7 @@ namespace GlobalScaleConfig
         baseStats.Entry = cInfo->Entry;
         baseStats.NativeLevel = minNativeLvl;
         baseStats.SpawnLevel = isDirty ? clampedLevel : liveLevel;
+        baseStats.EffectiveNativeLevel = baseStats.SpawnLevel;
         baseStats.ScaledLevel = baseStats.SpawnLevel;
         baseStats.AppliedBaseLevel = baseStats.SpawnLevel;
         baseStats.HasCustomBaseLevel = false;
@@ -488,14 +545,17 @@ namespace GlobalScaleConfig
         }
         baseStats.ScaledScale = baseStats.OriginalScale;
         baseStats.ScaledMinDmg = baseStats.MinDmg;
-        baseStats.OriginalStats[0] = creature->GetUInt32Value(UNIT_FIELD_STAT0);
-        baseStats.OriginalStats[1] = creature->GetUInt32Value(UNIT_FIELD_STAT1);
 
+        baseStats.IntrinsicHpScale = 1.0f;
         baseStats.IntrinsicDmgScale = 1.0f;
         baseStats.IntrinsicSpellScale = 1.0f;
         baseStats.IntrinsicCoreSpellScale = 1.0f;
         baseStats.IntrinsicDoTScale = 1.0f;
         baseStats.IntrinsicHealScale = 1.0f;
+        baseStats.CachedDamageMult = 1.0f;
+        baseStats.CachedSpellMult = 1.0f;
+        baseStats.CachedDoTMult = 1.0f;
+        baseStats.CachedHealMult = 1.0f;
         baseStats.EffectiveGoldMult = 1.0f;
         baseStats.LootGoldScaled = false;
 
@@ -926,11 +986,9 @@ namespace GlobalScaleConfig
     // Must never be called while holding ConfigRWLock or CacheMutex.
     bool ResolveInstanceLeaderLevel(Map const* map, uint32& outLevel, std::string& outLeaderName, bool updateCache)
     {
-        if (!map)
-            return false;
-
-        uint32 mapId = map->GetId();
-        if (!map->IsDungeon() && !map->IsRaid() && mapId != 229)
+        bool isDungeon = false, isRaid = false, isBattleground = false;
+        GetMapEnv(map, isDungeon, isRaid, isBattleground);
+        if (!isDungeon && !isRaid)
             return false;
 
         uint32 instanceId = map->GetInstanceId();
@@ -1366,6 +1424,7 @@ namespace GlobalScaleConfig
             Enable = sConfigMgr->GetOption<bool>("GlobalScaling.Enable", true);
             AffectDungeons = sConfigMgr->GetOption<bool>("GlobalScaling.AffectDungeons", true);
             AffectRaids = sConfigMgr->GetOption<bool>("GlobalScaling.AffectRaids", true);
+            AffectBattlegroundsAndArena = sConfigMgr->GetOption<bool>("GlobalScaling.AffectBattlegroundsAndArena", false);
             BaseLevel = sConfigMgr->GetOption<uint32>("GlobalScaling.BaseLevel", 80);
             DungeonBaseLevel = sConfigMgr->GetOption<uint32>("GlobalScaling.Dungeon.BaseLevel", 80);
             RaidBaseLevel = sConfigMgr->GetOption<uint32>("GlobalScaling.Raid.BaseLevel", 80);
@@ -1401,6 +1460,7 @@ namespace GlobalScaleConfig
             DynamicRankEnable = sConfigMgr->GetOption<bool>("GlobalScaling.Overworld.DynamicRank.Enable", false);
             DynamicRankAffectDungeons = sConfigMgr->GetOption<bool>("GlobalScaling.Overworld.DynamicRank.AffectDungeons", false);
             DynamicRankAffectRaids = sConfigMgr->GetOption<bool>("GlobalScaling.Overworld.DynamicRank.AffectRaids", false);
+            DynamicRankAffectBattlegroundsAndArena = sConfigMgr->GetOption<bool>("GlobalScaling.Overworld.DynamicRank.AffectBattlegroundsAndArena", false);
             DynamicRankAffectCityNPCs = sConfigMgr->GetOption<bool>("GlobalScaling.Overworld.DynamicRank.AffectCityNPCs", false);
             DynamicRankPromoteNormalToElite = sConfigMgr->GetOption<bool>("GlobalScaling.Overworld.DynamicRank.PromoteNormalToElite", false);
             DynamicRankPromoteEliteToBoss = sConfigMgr->GetOption<bool>("GlobalScaling.Overworld.DynamicRank.PromoteEliteToBoss", false);
@@ -1455,7 +1515,7 @@ namespace GlobalScaleConfig
 
             CustomInstanceMaps.clear();
 
-            const std::vector<std::pair<uint32, uint32>> activeInstances = {
+            std::set<std::pair<uint32, uint32>> activeInstances = {
                 {389, 0}, {36, 0}, {43, 0}, {33, 0}, {34, 0}, {48, 0}, {47, 0}, {90, 0}, {189, 0}, {129, 0}, {70, 0}, {209, 0}, {349, 0}, {109, 0}, {230, 0}, {229, 0}, {429, 0}, {289, 0}, {329, 0},
                 {309, 0}, {509, 0}, {409, 1}, {469, 1}, {531, 1},
                 {543, 0}, {543, 1}, {542, 0}, {542, 1}, {540, 0}, {540, 1}, {547, 0}, {547, 1}, {546, 0}, {546, 1}, {545, 0}, {545, 1}, {557, 0}, {557, 1}, {558, 0}, {558, 1}, {556, 0}, {556, 1}, {555, 0}, {555, 1}, {554, 0}, {554, 1}, {553, 0}, {553, 1}, {552, 0}, {552, 1}, {560, 0}, {560, 1}, {269, 0}, {269, 1}, {585, 0}, {585, 1},
@@ -1464,6 +1524,29 @@ namespace GlobalScaleConfig
                 {533, 0}, {533, 1}, {615, 0}, {615, 1}, {616, 0}, {616, 1}, {624, 0}, {624, 1}, {603, 0}, {603, 1}, {249, 0}, {249, 1},
                 {649, 0}, {649, 1}, {649, 2}, {649, 3}, {631, 0}, {631, 1}, {631, 2}, {631, 3}, {724, 0}, {724, 1}, {724, 2}, {724, 3}
             };
+
+            // Auto-discover any additional custom GlobalScaling.Instance.<map>.<diff>.Rank.* entries from config
+            const std::string instPrefix = "GlobalScaling.Instance.";
+            for (std::string const& key : sConfigMgr->GetKeysByString(instPrefix))
+            {
+                if (key.size() <= instPrefix.size() || key.compare(0, instPrefix.size(), instPrefix) != 0)
+                    continue;
+
+                size_t dot1 = key.find('.', instPrefix.size());
+                if (dot1 == std::string::npos)
+                    continue;
+                size_t dot2 = key.find('.', dot1 + 1);
+                if (dot2 == std::string::npos)
+                    continue;
+
+                try
+                {
+                    uint32 mapId = static_cast<uint32>(std::stoul(key.substr(instPrefix.size(), dot1 - instPrefix.size())));
+                    uint32 diff  = static_cast<uint32>(std::stoul(key.substr(dot1 + 1, dot2 - dot1 - 1)));
+                    activeInstances.insert({ mapId, diff });
+                }
+                catch (...) {}
+            }
 
             for (const auto& pair : activeInstances)
             {
@@ -1702,8 +1785,7 @@ namespace GlobalScaleConfig
 
         ctx.Expansion = cInfo->expansion > 2 ? 2 : cInfo->expansion;
         ctx.Exponents = ExpansionExponents[ctx.Expansion];
-        ctx.IsRaid = map->IsRaid() && (mapId != 229);
-        ctx.IsDungeon = !ctx.IsRaid && (map->IsDungeon() || mapId == 229);
+        GetMapEnv(map, ctx.IsDungeon, ctx.IsRaid, ctx.IsBattleground);
 
         bool isTrigger = creature->IsTrigger() || ((cInfo->flags_extra & 0x00000080) != 0);
         bool isSkullBoss = (cInfo->rank == 3) || creature->isWorldBoss();
@@ -1781,9 +1863,10 @@ namespace GlobalScaleConfig
             !creature->IsCritter() &&
             !IsPlayerOwnedOrControlled(creature))
         {
-            bool allowedInCurrentMap = (!ctx.IsDungeon && !ctx.IsRaid) ||
+            bool allowedInCurrentMap = (!ctx.IsDungeon && !ctx.IsRaid && !ctx.IsBattleground) ||
                 (ctx.IsDungeon && DynamicRankAffectDungeons) ||
-                (ctx.IsRaid && DynamicRankAffectRaids);
+                (ctx.IsRaid && DynamicRankAffectRaids) ||
+                (ctx.IsBattleground && DynamicRankAffectBattlegroundsAndArena);
 
             if (allowedInCurrentMap)
             {
@@ -1833,45 +1916,48 @@ namespace GlobalScaleConfig
             }
         }
 
-        // 5. Resolve map multipliers (Instance vs Overworld)
-        uint64 key = (static_cast<uint64>(mapId) << 32) | static_cast<uint64>(difficulty);
-        auto itMap = CustomInstanceMaps.find(key);
-
-        if (itMap == CustomInstanceMaps.end()) {
-            key = (static_cast<uint64>(mapId) << 32) | 0ULL;
-            itMap = CustomInstanceMaps.find(key);
-        }
-
-        if (itMap == CustomInstanceMaps.end()) {
-            key = (static_cast<uint64>(mapId) << 32) | 1ULL;
-            itMap = CustomInstanceMaps.find(key);
-        }
-
-        if (itMap != CustomInstanceMaps.end())
+        // 5. Resolve map multipliers (Instance vs Overworld/Battleground)
+        if (!ctx.IsBattleground)
         {
-            ctx.IsRaid = map->IsRaid() && (mapId != 229);
-            ctx.IsDungeon = !ctx.IsRaid;
+            uint64 key = (static_cast<uint64>(mapId) << 32) | static_cast<uint64>(difficulty);
+            auto itMap = CustomInstanceMaps.find(key);
 
-            switch (ctx.EffectiveRank)
-            {
-                case RANK_TRIGGER:    ctx.Rank = itMap->second.Trigger;      break;
-                case RANK_BOSS:       ctx.Rank = itMap->second.BossSkull;    break;
-                case RANK_RARE_ELITE: ctx.Rank = itMap->second.BossNonSkull; break;
-                case RANK_ELITE:      ctx.Rank = itMap->second.Commander;    break;
-                default:              ctx.Rank = itMap->second.Trash;        break;
+            if (itMap == CustomInstanceMaps.end()) {
+                key = (static_cast<uint64>(mapId) << 32) | 0ULL;
+                itMap = CustomInstanceMaps.find(key);
             }
 
-            ctx.Mults.HP         = MultGeneral * ctx.Rank.Stats.HP;
-            ctx.Mults.Mana       = MultGeneral * ctx.Rank.Stats.Mana;
-            ctx.Mults.Damage     = MultGeneral * ctx.Rank.Stats.Damage;
-            ctx.Mults.Spell      = MultGeneral * ctx.Rank.Stats.Spell;
-            ctx.Mults.Armor      = ctx.Rank.Stats.Armor;
-            ctx.Mults.Resistance = ctx.Rank.Stats.Resistance;
-            ctx.Mults.Gold       = MultGeneral * ctx.Rank.Stats.Gold;
-            ctx.Mults.DoT        = MultGeneral * ctx.Rank.Stats.DoT;
-            ctx.Mults.Heal       = MultGeneral * ctx.Rank.Stats.Heal;
+            if (itMap == CustomInstanceMaps.end()) {
+                key = (static_cast<uint64>(mapId) << 32) | 1ULL;
+                itMap = CustomInstanceMaps.find(key);
+            }
 
-            return ctx;
+            if (itMap != CustomInstanceMaps.end())
+            {
+                ctx.IsRaid = map->IsRaid() && (mapId != 229);
+                ctx.IsDungeon = !ctx.IsRaid;
+
+                switch (ctx.EffectiveRank)
+                {
+                    case RANK_TRIGGER:    ctx.Rank = itMap->second.Trigger;      break;
+                    case RANK_BOSS:       ctx.Rank = itMap->second.BossSkull;    break;
+                    case RANK_RARE_ELITE: ctx.Rank = itMap->second.BossNonSkull; break;
+                    case RANK_ELITE:      ctx.Rank = itMap->second.Commander;    break;
+                    default:              ctx.Rank = itMap->second.Trash;        break;
+                }
+
+                ctx.Mults.HP         = MultGeneral * ctx.Rank.Stats.HP;
+                ctx.Mults.Mana       = MultGeneral * ctx.Rank.Stats.Mana;
+                ctx.Mults.Damage     = MultGeneral * ctx.Rank.Stats.Damage;
+                ctx.Mults.Spell      = MultGeneral * ctx.Rank.Stats.Spell;
+                ctx.Mults.Armor      = ctx.Rank.Stats.Armor;
+                ctx.Mults.Resistance = ctx.Rank.Stats.Resistance;
+                ctx.Mults.Gold       = MultGeneral * ctx.Rank.Stats.Gold;
+                ctx.Mults.DoT        = MultGeneral * ctx.Rank.Stats.DoT;
+                ctx.Mults.Heal       = MultGeneral * ctx.Rank.Stats.Heal;
+
+                return ctx;
+            }
         }
 
         ctx.IsDungeon = false;
@@ -1958,6 +2044,7 @@ namespace GlobalScaleConfig
                 isEligible = Enable;
                 if (ctx.IsDungeon && !AffectDungeons) isEligible = false;
                 if (ctx.IsRaid && !AffectRaids) isEligible = false;
+                if (ctx.IsBattleground && !AffectBattlegroundsAndArena) isEligible = false;
                 visualRankUpdateEnable = VisualRankUpdateEnable;
                 elementalMeleeMult = ElementalMeleeMult;
                 goldMaxRatio = GoldMaxRatio;
@@ -1967,7 +2054,7 @@ namespace GlobalScaleConfig
                 followNamedApplyHere = FollowPlayerEnable && (
                     (ctx.IsRaid && FollowPlayerAffectRaids) ||
                     (ctx.IsDungeon && FollowPlayerAffectDungeons) ||
-                    (!ctx.IsDungeon && !ctx.IsRaid && FollowPlayerAffectOverworld));
+                    (!ctx.IsDungeon && !ctx.IsRaid && !ctx.IsBattleground && FollowPlayerAffectOverworld));
                 followOnlyAround = FollowPlayerOnlyAroundPlayer;
                 followRadius = FollowPlayerRadius;
                 followOfflineFallback = FollowPlayerOfflineFallback;
@@ -2000,7 +2087,7 @@ namespace GlobalScaleConfig
                     }
                     else if (SizeOverrideAffectFriendlyNPCs || !IsFriendlyOrCityNPC(creature, cInfo))
                     {
-                        if (map->IsDungeon() || map->IsRaid())
+                        if (ctx.IsDungeon || ctx.IsRaid)
                         {
                             if (SizeOverrideMapsEnable)
                             {
@@ -2068,7 +2155,7 @@ namespace GlobalScaleConfig
                     if (!hasCustomBaseLevel)
                         baseLevel = activeFollowLevel;
 
-                    if (!ctx.IsDungeon && !ctx.IsRaid && followOnlyAround)
+                    if (!ctx.IsDungeon && !ctx.IsRaid && !ctx.IsBattleground && followOnlyAround)
                     {
                         bool wasScaled = false;
                         {
@@ -2192,11 +2279,16 @@ namespace GlobalScaleConfig
                     auto itBase = creatureBaseStatsCache.find(creatureGuid);
                     if (itBase != creatureBaseStatsCache.end())
                     {
+                        itBase->second.EffectiveNativeLevel = baseStats.SpawnLevel;
                         itBase->second.ScaledLevel = baseStats.SpawnLevel;
                         itBase->second.AppliedBaseLevel = baseStats.SpawnLevel;
                         itBase->second.HasCustomBaseLevel = false;
                         itBase->second.ScaledScale = baseStats.OriginalScale;
                         itBase->second.AppliedRevision = 0;
+                        itBase->second.CachedDamageMult = 1.0f;
+                        itBase->second.CachedSpellMult = 1.0f;
+                        itBase->second.CachedDoTMult = 1.0f;
+                        itBase->second.CachedHealMult = 1.0f;
                         itBase->second.EffectiveGoldMult = 1.0f;
                         itBase->second.LootGoldScaled = false;
                         itBase->second.VisualRank = queryTemplate->rank;
@@ -2214,8 +2306,24 @@ namespace GlobalScaleConfig
         int32 targetLevel = std::clamp<int32>(static_cast<int32>(baseLevel) + ctx.Rank.LevelBonus, 1, 255);
 
         bool alreadyScaled = false;
+        bool foundCleanScaled = false;
         CachedBaseStats baseStats;
 
+        {
+            std::shared_lock<std::shared_mutex> lock(CacheMutex);
+            auto it = creatureBaseStatsCache.find(creatureGuid);
+            if (it != creatureBaseStatsCache.end() && it->second.Entry == cInfo->Entry)
+            {
+                alreadyScaled = (scaledCreatures.count(creatureGuid) > 0);
+                if (alreadyScaled)
+                {
+                    baseStats = it->second;
+                    foundCleanScaled = true;
+                }
+            }
+        }
+
+        if (!foundCleanScaled)
         {
             std::unique_lock<std::shared_mutex> lock(CacheMutex);
             auto it = creatureBaseStatsCache.find(creatureGuid);
@@ -2271,11 +2379,11 @@ namespace GlobalScaleConfig
             effectiveExponents,
             effectiveNativeExp);
 
-        float intrinsicHpScale    = ratios.HP;
-        float intrinsicManaScale  = ratios.Mana;
-        float intrinsicDmgScale   = ratios.Damage;
-        float intrinsicArmorScale = ratios.Armor;
-        float intrinsicSpellScale = ratios.Spell;
+        float intrinsicHpScale        = ratios.HP;
+        float intrinsicManaScale      = ratios.Mana;
+        float intrinsicDmgScale       = ratios.Damage;
+        float intrinsicArmorScale     = ratios.Armor;
+        float intrinsicSpellScale     = ratios.Spell;
         float intrinsicCoreSpellScale = ratios.CoreSpell;
         float intrinsicDoTScale       = ratios.DoT;
         float intrinsicHealScale      = ratios.Heal;
@@ -2284,26 +2392,26 @@ namespace GlobalScaleConfig
         float intrinsicGoldScale = isTrigger ? 1.0f : ComputeGoldScalingRatio(cInfo, baseStats.SpawnLevel, static_cast<uint32>(targetLevel), goldMaxRatio);
         float effectiveGoldMult  = std::max(0.0f, intrinsicGoldScale * ctx.Mults.Gold);
 
-        {
-            std::unique_lock<std::shared_mutex> lock(CacheMutex);
-            auto it = creatureBaseStatsCache.find(creatureGuid);
-            if (it != creatureBaseStatsCache.end())
-            {
-                it->second.ScaledLevel = appliedLevel;
-                it->second.AppliedBaseLevel = baseLevel;
-                it->second.HasCustomBaseLevel = hasCustomBaseLevel;
-                it->second.AppliedRevision = currentRevision;
-                it->second.IntrinsicDmgScale = intrinsicDmgScale;
-                it->second.IntrinsicSpellScale = intrinsicSpellScale;
-                it->second.IntrinsicCoreSpellScale = intrinsicCoreSpellScale;
-                it->second.IntrinsicDoTScale = intrinsicDoTScale;
-                it->second.IntrinsicHealScale = intrinsicHealScale;
-                it->second.EffectiveGoldMult = effectiveGoldMult;
-                it->second.LootGoldScaled = false;
-            }
-        }
+        // Stage all cache fields locally and commit once at the end (reduces CacheMutex write contention)
+        baseStats.EffectiveNativeLevel = effectiveNativeLevel;
+        baseStats.ScaledLevel = appliedLevel;
+        baseStats.AppliedBaseLevel = baseLevel;
+        baseStats.HasCustomBaseLevel = hasCustomBaseLevel;
+        baseStats.AppliedRevision = currentRevision;
+        baseStats.IntrinsicHpScale = intrinsicHpScale;
+        baseStats.IntrinsicDmgScale = intrinsicDmgScale;
+        baseStats.IntrinsicSpellScale = intrinsicSpellScale;
+        baseStats.IntrinsicCoreSpellScale = intrinsicCoreSpellScale;
+        baseStats.IntrinsicDoTScale = intrinsicDoTScale;
+        baseStats.IntrinsicHealScale = intrinsicHealScale;
+        baseStats.CachedDamageMult = ctx.Mults.Damage;
+        baseStats.CachedSpellMult = ctx.Mults.Spell;
+        baseStats.CachedDoTMult = ctx.Mults.DoT;
+        baseStats.CachedHealMult = ctx.Mults.Heal;
+        baseStats.EffectiveGoldMult = effectiveGoldMult;
+        baseStats.LootGoldScaled = false;
 
-        if (!isTrigger)
+        if (!isTrigger && creature->GetLevel() != static_cast<uint8>(targetLevel))
             creature->SetLevel(static_cast<uint8>(targetLevel));
 
         if (!alreadyScaled || !damageOnly)
@@ -2342,13 +2450,7 @@ namespace GlobalScaleConfig
             if (newMaxHealth > 0 && creature->IsAlive() && !creature->isDead())
             {
                 creature->SetMaxHealth(newMaxHealth);
-                {
-                    std::unique_lock<std::shared_mutex> lock(CacheMutex);
-                    auto it = creatureBaseStatsCache.find(creatureGuid);
-                    if (it != creatureBaseStatsCache.end())
-                        it->second.ScaledMaxHealth = newMaxHealth;
-                }
-
+                baseStats.ScaledMaxHealth = newMaxHealth;
                 creature->SetHealth(std::max<uint32>(1, static_cast<uint32>(newMaxHealth * (initialHealthPct / 100.0f))));
             }
 
@@ -2391,12 +2493,7 @@ namespace GlobalScaleConfig
             float minRangedDmg = baseStats.MinRangedDmg * totalDmgMult;
             float maxRangedDmg = baseStats.MaxRangedDmg * totalDmgMult;
 
-            {
-                std::unique_lock<std::shared_mutex> lock(CacheMutex);
-                auto it = creatureBaseStatsCache.find(creatureGuid);
-                if (it != creatureBaseStatsCache.end())
-                    it->second.ScaledMinDmg = minDmg;
-            }
+            baseStats.ScaledMinDmg = minDmg;
 
             float dmgMod         = std::max(0.01f, cInfo->DamageModifier);
             float baseAttSpeed   = static_cast<float>(creature->GetAttackTime(BASE_ATTACK)) / 1000.0f;
@@ -2425,24 +2522,23 @@ namespace GlobalScaleConfig
             creature->SetFloatValue(UNIT_FIELD_MAXRANGEDDAMAGE, maxRangedDmg);
         }
 
-        if (!damageOnly && !isTrigger)
+        bool shouldSyncVisual = false;
+        uint32 targetVisualRank = queryTemplate->rank;
+        uint32 targetTypeFlags = queryTemplate->type_flags;
 
+        if (!damageOnly && !isTrigger)
         {
             float targetScale = baseStats.OriginalScale * scaleMult;
             if (targetScale > 0.0f)
             {
+                float prevScaledScale = baseStats.ScaledScale;
                 bool hasDynamicScaleAura = creature->HasAuraType(SPELL_AURA_MOD_SCALE) ||
                                            creature->HasAuraType(SPELL_AURA_TRANSFORM) ||
                                            creature->HasAuraType(SPELL_AURA_MOD_SHAPESHIFT);
                 bool hasActiveOrPreviousSizeOverride = (std::abs(scaleMult - 1.0f) > 0.0001f) ||
-                                                       (std::abs(baseStats.ScaledScale - baseStats.OriginalScale) > 0.0001f);
+                                                       (std::abs(prevScaledScale - baseStats.OriginalScale) > 0.0001f);
 
-                {
-                    std::unique_lock<std::shared_mutex> lock(CacheMutex);
-                    auto it = creatureBaseStatsCache.find(creatureGuid);
-                    if (it != creatureBaseStatsCache.end())
-                        it->second.ScaledScale = targetScale;
-                }
+                baseStats.ScaledScale = targetScale;
 
                 bool allowScaleWrite = hasActiveOrPreviousSizeOverride &&
                                        !hasDynamicScaleAura &&
@@ -2457,8 +2553,6 @@ namespace GlobalScaleConfig
 
             if (visualRankUpdateEnable)
             {
-                uint32 targetVisualRank = queryTemplate->rank;
-                uint32 targetTypeFlags = queryTemplate->type_flags;
                 bool hasVisualOverride = false;
 
                 if (ctx.RankSource != "Native" && ctx.RankSource != "CustomCreatures")
@@ -2481,20 +2575,23 @@ namespace GlobalScaleConfig
                     hasVisualOverride = (targetVisualRank != queryTemplate->rank || targetTypeFlags != queryTemplate->type_flags);
                 }
 
-                {
-                    std::unique_lock<std::shared_mutex> lock(CacheMutex);
-                    auto it = creatureBaseStatsCache.find(creatureGuid);
-                    if (it != creatureBaseStatsCache.end())
-                    {
-                        it->second.VisualRank = targetVisualRank;
-                        it->second.VisualTypeFlags = targetTypeFlags;
-                        it->second.VisualRankOverridden = hasVisualOverride;
-                    }
-                }
-
-                SyncVisualRankToNearbyPlayers(creature, targetVisualRank, targetTypeFlags, forceVisualSync);
+                baseStats.VisualRank = targetVisualRank;
+                baseStats.VisualTypeFlags = targetTypeFlags;
+                baseStats.VisualRankOverridden = hasVisualOverride;
+                shouldSyncVisual = true;
             }
         }
+
+        // Single CacheMutex write commit for the entire scaling pass
+        {
+            std::unique_lock<std::shared_mutex> lock(CacheMutex);
+            auto it = creatureBaseStatsCache.find(creatureGuid);
+            if (it != creatureBaseStatsCache.end())
+                it->second = baseStats;
+        }
+
+        if (shouldSyncVisual)
+            SyncVisualRankToNearbyPlayers(creature, targetVisualRank, targetTypeFlags, forceVisualSync);
 
         return true;
     }
@@ -2581,6 +2678,7 @@ namespace GlobalScaleConfig
 
                     float cachedOriginalScale = 0.0f;
                     float cachedScaledScale = 0.0f;
+                    float cachedScaledMinDmg = 0.0f;
 
                     {
                         std::shared_lock<std::shared_mutex> lock(CacheMutex);
@@ -2600,6 +2698,7 @@ namespace GlobalScaleConfig
                                 hasCustomBaseLevel = baseStats.HasCustomBaseLevel;
                                 cachedOriginalScale = baseStats.OriginalScale;
                                 cachedScaledScale = baseStats.ScaledScale;
+                                cachedScaledMinDmg = baseStats.ScaledMinDmg;
 
                                 if (baseStats.Entry != creature->GetCreatureTemplate()->Entry)
                                 {
@@ -2619,13 +2718,7 @@ namespace GlobalScaleConfig
                         }
                     }
 
-                    if (entryChanged)
-                    {
-                        std::unique_lock<std::shared_mutex> lock(CacheMutex);
-                        scaledCreatures.erase(guid);
-                        isScaled = false;
-                    }
-                    else if (statsReverted)
+                    if (entryChanged || statsReverted)
                     {
                         std::unique_lock<std::shared_mutex> lock(CacheMutex);
                         scaledCreatures.erase(guid);
@@ -2642,11 +2735,10 @@ namespace GlobalScaleConfig
                         Map* map = creature->FindMap();
                         if (map)
                         {
-                            uint32 mapId = map->GetId();
-                            bool isRaid = map->IsRaid() && (mapId != 229);
-                            bool isDungeon = !isRaid && (map->IsDungeon() || mapId == 229);
+                            bool isDungeon = false, isRaid = false, isBattleground = false;
+                            GetMapEnv(map, isDungeon, isRaid, isBattleground);
 
-                            if (!isDungeon && !isRaid)
+                            if (!isDungeon && !isRaid && !isBattleground)
                             {
                                 if (followEnable && followAffectOverworld && followOnlyAround)
                                 {
@@ -2655,7 +2747,7 @@ namespace GlobalScaleConfig
                                         leftFollowRadius = true;
                                 }
                             }
-                            else if (instLeaderEnable && !hasCustomBaseLevel &&
+                            else if ((isDungeon || isRaid) && instLeaderEnable && !hasCustomBaseLevel &&
                                      ((isDungeon && instLeaderDungeons) || (isRaid && instLeaderRaids)))
                             {
                                 bool namedAppliesHere = followEnable && ((isDungeon && followAffectDungeons) || (isRaid && followAffectRaids));
@@ -2676,7 +2768,7 @@ namespace GlobalScaleConfig
                         }
                     }
 
-                   if ((isEnabled && (!isScaled || revisionChanged || leftFollowRadius || instanceLeaderChanged)) || (!isEnabled && isScaled)) {
+                    if ((isEnabled && (!isScaled || revisionChanged || leftFollowRadius || instanceLeaderChanged)) || (!isEnabled && isScaled)) {
                         ApplyScalingToCreature(creature, false);
                     } else if (isEnabled && isScaled) {
                         if (visualEnabled && visualOverridden) {
@@ -2684,7 +2776,11 @@ namespace GlobalScaleConfig
                         }
 
                         if (creature->IsInCombat()) {
-                            ApplyScalingToCreature(creature, true);
+                            if (cachedScaledMinDmg > 0.0f &&
+                                std::abs(creature->GetFloatValue(UNIT_FIELD_MINDAMAGE) - cachedScaledMinDmg) > 1.0f)
+                            {
+                                ApplyScalingToCreature(creature, true);
+                            }
                         } else if (!IsPlayerOwnedOrControlled(creature) && creature->IsAlive() && !creature->isDead()) {
                             bool hasSizeOverride = (cachedScaledScale > 0.0f) && (std::abs(cachedScaledScale - cachedOriginalScale) > 0.001f);
                             if (!creature->IsTrigger() && hasSizeOverride &&
@@ -2803,12 +2899,13 @@ namespace GlobalScaleConfig
                 }
 
                 uint32 mapId = map->GetId();
-                bool isRaid = map->IsRaid() && (mapId != 229);
-                bool isDungeon = !isRaid && (map->IsNonRaidDungeon() || mapId == 229);
+                bool isDungeon = false, isRaid = false, isBattleground = false;
+                GetMapEnv(map, isDungeon, isRaid, isBattleground);
 
                 bool isEnabled = true;
                 bool affectDungeons = true;
                 bool affectRaids = true;
+                bool affectBattlegrounds = false;
                 bool isExcludedMap = false;
                 float scanRadius = 150.0f;
 
@@ -2817,12 +2914,39 @@ namespace GlobalScaleConfig
                     isEnabled = Enable;
                     affectDungeons = AffectDungeons;
                     affectRaids = AffectRaids;
+                    affectBattlegrounds = AffectBattlegroundsAndArena;
                     isExcludedMap = (ExcludedMaps.count(mapId) > 0);
                     scanRadius = std::clamp(UpdateDistance, 100.0f, 250.0f);
                 }
 
-                bool envEligible = !isExcludedMap && (!isDungeon || affectDungeons) && (!isRaid || affectRaids);
+                bool envEligible = !isExcludedMap &&
+                    (!isDungeon || affectDungeons) &&
+                    (!isRaid || affectRaids) &&
+                    (!isBattleground || affectBattlegrounds);
+
+                // Proximity deduplication: skip redundant grid scans when a lower-GUID player/bot
+                // already covers this cluster (strict total order guarantees >= 1 scanner per group).
+                bool coveredByNearbyScanner = false;
                 if (!isExcludedMap)
+                {
+                    float dedupRadius = scanRadius * 0.4f;
+                    Map::PlayerList const& players = map->GetPlayers();
+                    for (Map::PlayerList::const_iterator itr = players.begin(); itr != players.end(); ++itr)
+                    {
+                        Player const* other = itr->GetSource();
+                        if (!other || other == player || !other->IsInWorld() || !other->GetSession())
+                            continue;
+
+                        if (other->GetGUID().GetRawValue() < playerGuid &&
+                            player->IsWithinDistInMap(other, dedupRadius))
+                        {
+                            coveredByNearbyScanner = true;
+                            break;
+                        }
+                    }
+                }
+
+                if (!isExcludedMap && !coveredByNearbyScanner)
                 {
                     uint64 currentRevision = ScalingRevision.load(std::memory_order_acquire);
 
@@ -2887,7 +3011,7 @@ namespace GlobalScaleConfig
                             isScaled = false;
                         }
 
-                        if ((isEnabled && envEligible && (!isScaled || revisionChanged)) || (!isEnabled && isScaled))
+                        if ((isEnabled && envEligible && (!isScaled || revisionChanged)) || ((!isEnabled || !envEligible) && isScaled))
                         {
                             if (ApplyScalingToCreature(creature, false))
                                 SchedulePeriodicCheck(creature);
@@ -2908,7 +3032,6 @@ namespace GlobalScaleConfig
             }
         ), player->m_Events.CalculateTime(watchdogInterval));
     }
-
 }
 
 Global_Scaling_WorldScript::Global_Scaling_WorldScript() : WorldScript("Global_Scaling_WorldScript") { }
@@ -2954,21 +3077,22 @@ void Global_Scaling_CreatureScript::OnCreatureAddWorld(Creature* creature)
         }
     }
 
-    uint32 mapId = map->GetId();
-    bool isRaid = map->IsRaid() && (mapId != 229);
-    bool isDungeon = !isRaid && (map->IsNonRaidDungeon() || mapId == 229);
+    bool isDungeon = false, isRaid = false, isBattleground = false;
+    GlobalScaleConfig::GetMapEnv(map, isDungeon, isRaid, isBattleground);
 
-    bool affectDungeons, affectRaids;
+    bool affectDungeons, affectRaids, affectBattlegrounds;
     uint32 instanceDelay;
     {
         std::shared_lock<std::shared_mutex> configLock(GlobalScaleConfig::ConfigRWLock);
         affectDungeons = GlobalScaleConfig::AffectDungeons;
         affectRaids = GlobalScaleConfig::AffectRaids;
+        affectBattlegrounds = GlobalScaleConfig::AffectBattlegroundsAndArena;
         instanceDelay = GlobalScaleConfig::InstanceScalingDelay;
     }
 
     if (isDungeon && !affectDungeons) return;
     if (isRaid && !affectRaids) return;
+    if (isBattleground && !affectBattlegrounds) return;
 
     if (creature->IsInWorld() && creature->IsAlive() && !creature->isDead())
     {
@@ -2977,7 +3101,7 @@ void Global_Scaling_CreatureScript::OnCreatureAddWorld(Creature* creature)
 
     bool isSummon = creature->IsSummon() || creature->IsPet() || creature->IsGuardian() || creature->IsTrigger() || !creature->GetCharmerOrOwnerGUID().IsEmpty();
 
-    uint32 delay = (isDungeon || isRaid) ? instanceDelay : 100;
+    uint32 delay = (isDungeon || isRaid || isBattleground) ? instanceDelay : 100;
 
     if (isSummon || creature->IsInCombat())
         delay = 250;
@@ -2993,10 +3117,10 @@ void Global_Scaling_CreatureScript::OnCreatureAddWorld(Creature* creature)
         }
     ), creature->m_Events.CalculateTime(delay));
 
-    // Watches until the creature is attackable (up to ~12s) and applies full rank scaling
-    // (HP, mana, scale, visual rank) once ready without double-scaling base stats.
-    GlobalScaleConfig::ScheduleAttackableSync(creature, 0);
-
+    // Only poll attackable transition on creatures that spawn non-attackable or unselectable
+    // (e.g., boss intro phases / RP spawns), avoiding a redundant 3rd scaling pass on normal spawns.
+    if ((creature->GetUInt32Value(UNIT_FIELD_FLAGS) & (UNIT_FLAG_NON_ATTACKABLE | UNIT_FLAG_NOT_SELECTABLE)) != 0)
+        GlobalScaleConfig::ScheduleAttackableSync(creature, 0);
 }
 
 void Global_Scaling_CreatureScript::OnCreatureRemoveWorld(Creature* creature)
@@ -3058,7 +3182,9 @@ void Global_Scaling_PlayerScript::OnPlayerLogin(Player* player)
             Map* curMap = player->FindMap();
             if (!curMap) return;
 
-            float dist = (curMap->IsNonRaidDungeon() || curMap->IsRaid() || curMap->GetId() == 229) ? 5000.0f : refreshDist;
+            bool isDungeon = false, isRaid = false, isBattleground = false;
+            GlobalScaleConfig::GetMapEnv(curMap, isDungeon, isRaid, isBattleground);
+            float dist = (isDungeon || isRaid || isBattleground) ? 5000.0f : refreshDist;
             GlobalScaleConfig::RefreshCreaturesInRange(player, dist, false);
         }
     ), player->m_Events.CalculateTime(1200));
@@ -3072,6 +3198,11 @@ void Global_Scaling_PlayerScript::OnPlayerLogout(Player* player)
     {
         std::unique_lock<std::shared_mutex> lock(GlobalScaleConfig::CacheMutex);
         GlobalScaleConfig::activePlayerWatchdogs.erase(guid);
+    }
+
+    {
+        std::lock_guard<std::mutex> visLock(GlobalScaleConfig::VisualRankMutex);
+        GlobalScaleConfig::playerSentVisualRanks.erase(guid);
     }
 
     if (GlobalScaleConfig::FollowPlayerTrackedGuid.load(std::memory_order_acquire) != guid)
@@ -3130,7 +3261,9 @@ void Global_Scaling_PlayerScript::OnPlayerLevelChanged(Player* player, uint8 /*o
 
         if (Map* curMap = player->FindMap())
         {
-            float dist = (curMap->IsNonRaidDungeon() || curMap->IsRaid() || curMap->GetId() == 229) ? 5000.0f : refreshDist;
+            bool isDungeon = false, isRaid = false, isBattleground = false;
+            GlobalScaleConfig::GetMapEnv(curMap, isDungeon, isRaid, isBattleground);
+            float dist = (isDungeon || isRaid || isBattleground) ? 5000.0f : refreshDist;
             GlobalScaleConfig::RefreshCreaturesInRange(player, dist, false);
         }
         return;
@@ -3141,9 +3274,8 @@ void Global_Scaling_PlayerScript::OnPlayerLevelChanged(Player* player, uint8 /*o
     {
         if (Map* curMap = player->FindMap())
         {
-            uint32 mapId = curMap->GetId();
-            bool isRaid = curMap->IsRaid() && (mapId != 229);
-            bool isDungeon = !isRaid && (curMap->IsDungeon() || mapId == 229);
+            bool isDungeon = false, isRaid = false, isBattleground = false;
+            GlobalScaleConfig::GetMapEnv(curMap, isDungeon, isRaid, isBattleground);
 
             if ((isDungeon && instLeaderDungeons) || (isRaid && instLeaderRaids))
             {
@@ -3175,13 +3307,14 @@ void Global_Scaling_PlayerScript::OnPlayerMapChanged(Player* player)
     GlobalScaleConfig::EnsureConfigLoaded();
     GlobalScaleConfig::SchedulePlayerScalingWatchdog(player);
 
-    bool enable, affectDungeons, affectRaids, followEnable, followOnlyAround;
+    bool enable, affectDungeons, affectRaids, affectBattlegrounds, followEnable, followOnlyAround;
     float followRadius = 200.0f;
     {
         std::shared_lock<std::shared_mutex> configLock(GlobalScaleConfig::ConfigRWLock);
         enable = GlobalScaleConfig::Enable;
         affectDungeons = GlobalScaleConfig::AffectDungeons;
         affectRaids = GlobalScaleConfig::AffectRaids;
+        affectBattlegrounds = GlobalScaleConfig::AffectBattlegroundsAndArena;
         followEnable = GlobalScaleConfig::FollowPlayerEnable;
         followOnlyAround = GlobalScaleConfig::FollowPlayerOnlyAroundPlayer;
         followRadius = GlobalScaleConfig::FollowPlayerRadius;
@@ -3192,21 +3325,23 @@ void Global_Scaling_PlayerScript::OnPlayerMapChanged(Player* player)
     Map* map = player->FindMap();
     if (!map) return;
 
-    uint32 mapId = map->GetId();
-    bool isRaid = map->IsRaid() && (mapId != 229);
-    bool isDungeon = !isRaid && (map->IsNonRaidDungeon() || mapId == 229);
+    bool isDungeon = false, isRaid = false, isBattleground = false;
+    GlobalScaleConfig::GetMapEnv(map, isDungeon, isRaid, isBattleground);
 
-    if (isDungeon || isRaid)
+    if (isDungeon || isRaid || isBattleground)
     {
         if (isDungeon && !affectDungeons) return;
         if (isRaid && !affectRaids) return;
+        if (isBattleground && !affectBattlegrounds) return;
 
         player->m_Events.AddEvent(new GlobalScalingBasicEvent(
             [player]()
             {
                 if (!player || !player->IsInWorld()) return;
                 Map* curMap = player->FindMap();
-                if (!curMap || (!curMap->IsNonRaidDungeon() && !curMap->IsRaid() && curMap->GetId() != 229)) return;
+                bool curDungeon = false, curRaid = false, curBg = false;
+                GlobalScaleConfig::GetMapEnv(curMap, curDungeon, curRaid, curBg);
+                if (!curDungeon && !curRaid && !curBg) return;
 
                 GlobalScaleConfig::RefreshCreaturesInRange(player, 5000.0f);
             }
@@ -3220,7 +3355,9 @@ void Global_Scaling_PlayerScript::OnPlayerMapChanged(Player* player)
             {
                 if (!player || !player->IsInWorld()) return;
                 Map* curMap = player->FindMap();
-                if (!curMap || curMap->IsNonRaidDungeon() || curMap->IsRaid()) return;
+                bool curDungeon = false, curRaid = false, curBg = false;
+                GlobalScaleConfig::GetMapEnv(curMap, curDungeon, curRaid, curBg);
+                if (!curMap || curDungeon || curRaid || curBg) return;
 
                 GlobalScaleConfig::RefreshCreaturesInRange(player, followRadius, false);
             }
@@ -3412,7 +3549,9 @@ bool global_scaling_commandscript::HandleScalingToggleCommand(ChatHandler* handl
     {
         if (Map* map = player->FindMap())
         {
-            float distance = (map->IsNonRaidDungeon() || map->IsRaid() || map->GetId() == 229) ? 5000.0f : dist;
+            bool isDungeon = false, isRaid = false, isBattleground = false;
+            GlobalScaleConfig::GetMapEnv(map, isDungeon, isRaid, isBattleground);
+            float distance = (isDungeon || isRaid || isBattleground) ? 5000.0f : dist;
             GlobalScaleConfig::RefreshCreaturesInRange(player, distance, true);
         }
     }
@@ -3425,7 +3564,7 @@ bool global_scaling_commandscript::HandleScalingInfoCommand(ChatHandler* handler
 {
     GlobalScaleConfig::EnsureConfigLoaded();
 
-    bool enable, dungeons, raids, dynEnable, dynTrash, dynElite, dynCity, dynDungeons, dynRaids, visualUpdate;
+    bool enable, dungeons, raids, bgs, dynEnable, dynTrash, dynElite, dynCity, dynDungeons, dynRaids, dynBgs, visualUpdate;
     bool followEnable, followOW, followDun, followRaid, followOnlyAround, followFallback;
     bool instLeaderEnable, instLeaderDun, instLeaderRaid, instLeaderPrio;
     uint32 owLvl, dunLvl, raidLvl, delay;
@@ -3441,6 +3580,7 @@ bool global_scaling_commandscript::HandleScalingInfoCommand(ChatHandler* handler
         enable = GlobalScaleConfig::Enable;
         dungeons = GlobalScaleConfig::AffectDungeons;
         raids = GlobalScaleConfig::AffectRaids;
+        bgs = GlobalScaleConfig::AffectBattlegroundsAndArena;
         owLvl = GlobalScaleConfig::BaseLevel;
         dunLvl = GlobalScaleConfig::DungeonBaseLevel;
         raidLvl = GlobalScaleConfig::RaidBaseLevel;
@@ -3465,6 +3605,7 @@ bool global_scaling_commandscript::HandleScalingInfoCommand(ChatHandler* handler
         dynCity = GlobalScaleConfig::DynamicRankAffectCityNPCs;
         dynDungeons = GlobalScaleConfig::DynamicRankAffectDungeons;
         dynRaids = GlobalScaleConfig::DynamicRankAffectRaids;
+        dynBgs = GlobalScaleConfig::DynamicRankAffectBattlegroundsAndArena;
         zoneCount = GlobalScaleConfig::DynamicRankZones.size();
         forceRankCount = GlobalScaleConfig::ForceCreatureRanks.size();
         questXpEnable = GlobalScaleConfig::QuestXPEnable;
@@ -3480,10 +3621,11 @@ bool global_scaling_commandscript::HandleScalingInfoCommand(ChatHandler* handler
     std::string trackedName = GlobalScaleConfig::GetTrackedPlayerName();
 
     handler->PSendSysMessage("--- Global Scaling Module Info ---");
-    handler->PSendSysMessage("Status: {} | Dungeons: {} | Raids: {} | Visual Portraits: {}",
+    handler->PSendSysMessage("Status: {} | Dungeons: {} | Raids: {} | BGs/Arena: {} | Visual Portraits: {}",
         enable ? "ENABLED" : "DISABLED",
         dungeons ? "YES" : "NO",
         raids ? "YES" : "NO",
+        bgs ? "YES" : "NO",
         visualUpdate ? "ON" : "OFF");
     handler->PSendSysMessage("Fixed Base Levels -> OW: {} | Dungeon: {} | Raid: {}", owLvl, dunLvl, raidLvl);
 
@@ -3516,14 +3658,15 @@ bool global_scaling_commandscript::HandleScalingInfoCommand(ChatHandler* handler
 
     handler->PSendSysMessage("Scaling Engine: CreatureBaseStats | Instance Scaling Delay: {} ms | Forced Ranks: {}", delay, forceRankCount);
     handler->PSendSysMessage("Elemental Armor-Bypass Mults -> Melee: {:.2f} | WeaponSpell: {:.2f}", elemMelee, elemWeaponSpell);
-    handler->PSendSysMessage("Overworld Dynamic Rank -> Global: {} (Trash->Elite: {} | Elite->Boss: {}) | City NPCs: {} | Active Areas: {} | Dungeons: {} | Raids: {}",
+    handler->PSendSysMessage("Overworld Dynamic Rank -> Global: {} (Trash->Elite: {} | Elite->Boss: {}) | City NPCs: {} | Active Areas: {} | Dungeons: {} | Raids: {} | BGs/Arena: {}",
         dynEnable ? "ON" : "OFF",
         dynTrash ? "ON" : "OFF",
         dynElite ? "ON" : "OFF",
         dynCity ? "YES" : "NO",
         zoneCount,
         dynDungeons ? "YES" : "NO",
-        dynRaids ? "YES" : "NO");
+        dynRaids ? "YES" : "NO",
+        dynBgs ? "YES" : "NO");
     handler->PSendSysMessage("Quest XP Scaling (QuestXP.dbc) -> {} | XP Mult: {:.2f} | Max-Level Gold: {} ({:.2f}x) | Visual Quest Level: {}",
         questXpEnable ? "ON" : "OFF",
         questXpMult,
@@ -3569,7 +3712,7 @@ bool global_scaling_commandscript::HandleScalingStatusCommand(ChatHandler* handl
         followNamedApplyHere = GlobalScaleConfig::FollowPlayerEnable && (
             (ctx.IsRaid && GlobalScaleConfig::FollowPlayerAffectRaids) ||
             (ctx.IsDungeon && GlobalScaleConfig::FollowPlayerAffectDungeons) ||
-            (!ctx.IsDungeon && !ctx.IsRaid && GlobalScaleConfig::FollowPlayerAffectOverworld));
+            (!ctx.IsDungeon && !ctx.IsRaid && !ctx.IsBattleground && GlobalScaleConfig::FollowPlayerAffectOverworld));
         followInstLeaderApplyHere = GlobalScaleConfig::FollowInstanceLeaderEnable && (
             (ctx.IsRaid && GlobalScaleConfig::FollowInstanceLeaderAffectRaids) ||
             (ctx.IsDungeon && GlobalScaleConfig::FollowInstanceLeaderAffectDungeons));
@@ -3580,7 +3723,7 @@ bool global_scaling_commandscript::HandleScalingStatusCommand(ChatHandler* handl
     handler->PSendSysMessage("Name: {} (Entry: {} | DiffEntry: {})", creature->GetName(), masterEntry, cInfo->Entry);
 
     bool isInstance = ctx.IsRaid || ctx.IsDungeon;
-    std::string env = ctx.IsRaid ? "Raid" : (ctx.IsDungeon ? "Dungeon" : "Overworld");
+    std::string env = ctx.IsRaid ? "Raid" : (ctx.IsDungeon ? "Dungeon" : (ctx.IsBattleground ? "Battleground/Arena" : "Overworld"));
     if (isCustom) env += " [CUSTOM MOB]";
     if (cInfo->dmgschool != SPELL_SCHOOL_NORMAL) env += " [ELEMENTAL MELEE]";
     if (!isCustom)
@@ -3609,6 +3752,29 @@ bool global_scaling_commandscript::HandleScalingStatusCommand(ChatHandler* handl
         ctx.Mults.HP, ctx.Mults.Damage, ctx.Mults.Spell, ctx.Mults.DoT, ctx.Mults.Armor);
     if (cInfo->dmgschool != SPELL_SCHOOL_NORMAL && !isCustom)
         handler->PSendSysMessage("Elemental Melee School: {} (Compensation Mult: {:.2f})", cInfo->dmgschool, elemMeleeMult);
+
+    bool hasCachedStats = false;
+    GlobalScaleConfig::CachedBaseStats cachedStats{};
+    {
+        std::shared_lock<std::shared_mutex> lock(GlobalScaleConfig::CacheMutex);
+        auto itCache = GlobalScaleConfig::creatureBaseStatsCache.find(creature->GetGUID().GetRawValue());
+        if (itCache != GlobalScaleConfig::creatureBaseStatsCache.end() && itCache->second.AppliedRevision != 0)
+        {
+            hasCachedStats = true;
+            cachedStats = itCache->second;
+        }
+    }
+
+    if (hasCachedStats)
+    {
+        handler->PSendSysMessage("Intrinsic Ratios (Native Lv {} -> {}) -> HP: {:.2f}x | Dmg: {:.2f}x | Spell: {:.2f}x | DoT: {:.2f}x | Heal: {:.2f}x | CoreSpell: {:.2f}x",
+            cachedStats.EffectiveNativeLevel, cachedStats.ScaledLevel,
+            cachedStats.IntrinsicHpScale, cachedStats.IntrinsicDmgScale, cachedStats.IntrinsicSpellScale,
+            cachedStats.IntrinsicDoTScale, cachedStats.IntrinsicHealScale, cachedStats.IntrinsicCoreSpellScale);
+        handler->PSendSysMessage("Loot Gold Mult (Effective) -> {:.2f}x (Config Gold Mult: {:.2f}x)",
+            cachedStats.EffectiveGoldMult, ctx.Mults.Gold);
+    }
+
     handler->PSendSysMessage("Final Stats -> Health: {} | Armor: {} | AP: {} | Scale: {:.2f}",
         creature->GetMaxHealth(), (uint32)creature->GetArmor(), creature->GetUInt32Value(UNIT_FIELD_ATTACK_POWER), creature->GetFloatValue(OBJECT_FIELD_SCALE_X));
     return true;
@@ -3632,7 +3798,9 @@ bool global_scaling_commandscript::HandleScalingUpdateCommand(ChatHandler* handl
         dist = std::max(GlobalScaleConfig::UpdateDistance, GlobalScaleConfig::FollowPlayerRadius);
     }
 
-    float distance = (map->IsNonRaidDungeon() || map->IsRaid() || map->GetId() == 229) ? 5000.0f : dist;
+    bool isDungeon = false, isRaid = false, isBattleground = false;
+    GlobalScaleConfig::GetMapEnv(map, isDungeon, isRaid, isBattleground);
+    float distance = (isDungeon || isRaid || isBattleground) ? 5000.0f : dist;
     uint32 updatedCount = GlobalScaleConfig::RefreshCreaturesInRange(player, distance, true);
 
     handler->PSendSysMessage("Instantly updated {} creatures.", updatedCount);
@@ -3706,8 +3874,9 @@ bool global_scaling_commandscript::HandleScalingSetRankCommand(ChatHandler* hand
 
     GlobalScaleConfig::ApplyScalingToCreature(creature, false, true);
 
-    Map* map = creature->FindMap();
-    bool isInstance = map && (map->IsDungeon() || map->IsRaid());
+    bool isDungeon = false, isRaid = false, isBattleground = false;
+    GlobalScaleConfig::GetMapEnv(creature->FindMap(), isDungeon, isRaid, isBattleground);
+    bool isInstance = isDungeon || isRaid;
     handler->PSendSysMessage("Forced {} to rank {} (New HP: {} | Level: {}).",
         creature->GetName(), GlobalScaleConfig::GetRankName(newRank, isInstance), creature->GetMaxHealth(), creature->GetLevel());
     return true;
@@ -3818,8 +3987,9 @@ bool global_scaling_commandscript::HandleFollowCommand(ChatHandler* handler, Opt
         uint32 updated = 0;
         if (caller && caller->FindMap())
         {
-            Map* map = caller->FindMap();
-            if (map->IsNonRaidDungeon() || map->IsRaid() || map->GetId() == 229)
+            bool isDungeon = false, isRaid = false, isBattleground = false;
+            GlobalScaleConfig::GetMapEnv(caller->FindMap(), isDungeon, isRaid, isBattleground);
+            if (isDungeon || isRaid)
                 updated = GlobalScaleConfig::RefreshCreaturesInRange(caller, 5000.0f, false);
         }
 
@@ -3842,8 +4012,9 @@ bool global_scaling_commandscript::HandleFollowCommand(ChatHandler* handler, Opt
         uint32 updated = 0;
         if (caller)
         {
-            Map* map = caller->FindMap();
-            float dist = (map && (map->IsNonRaidDungeon() || map->IsRaid() || map->GetId() == 229)) ? 5000.0f : refreshDist;
+            bool isDungeon = false, isRaid = false, isBattleground = false;
+            GlobalScaleConfig::GetMapEnv(caller->FindMap(), isDungeon, isRaid, isBattleground);
+            float dist = (isDungeon || isRaid || isBattleground) ? 5000.0f : refreshDist;
             updated = GlobalScaleConfig::RefreshCreaturesInRange(caller, dist, false);
         }
 
@@ -3883,8 +4054,9 @@ bool global_scaling_commandscript::HandleFollowCommand(ChatHandler* handler, Opt
     uint32 updated = 0;
     if (caller && caller->FindMap())
     {
-        Map* callerMap = caller->FindMap();
-        float dist = (callerMap->IsNonRaidDungeon() || callerMap->IsRaid() || callerMap->GetId() == 229) ? 5000.0f : refreshDist;
+        bool isDungeon = false, isRaid = false, isBattleground = false;
+        GlobalScaleConfig::GetMapEnv(caller->FindMap(), isDungeon, isRaid, isBattleground);
+        float dist = (isDungeon || isRaid || isBattleground) ? 5000.0f : refreshDist;
         updated = GlobalScaleConfig::RefreshCreaturesInRange(caller, dist, false);
     }
 
@@ -3897,7 +4069,9 @@ bool global_scaling_commandscript::HandleFollowCommand(ChatHandler* handler, Opt
                 if (!targetPlayer || !targetPlayer->IsInWorld()) return;
                 Map* tMap = targetPlayer->FindMap();
                 if (!tMap) return;
-                float dist = (tMap->IsNonRaidDungeon() || tMap->IsRaid() || tMap->GetId() == 229) ? 5000.0f : refreshDist;
+                bool isDungeon = false, isRaid = false, isBattleground = false;
+                GlobalScaleConfig::GetMapEnv(tMap, isDungeon, isRaid, isBattleground);
+                float dist = (isDungeon || isRaid || isBattleground) ? 5000.0f : refreshDist;
                 GlobalScaleConfig::RefreshCreaturesInRange(targetPlayer, dist, false);
             }
         ), targetPlayer->m_Events.CalculateTime(200));
@@ -4059,17 +4233,19 @@ bool global_scaling_commandscript::HandlePromoteAreaCommand(ChatHandler* handler
     GlobalScaleConfig::EnsureConfigLoaded();
 
     uint32 mapId = map->GetId();
-    bool isRaid = map->IsRaid() && (mapId != 229);
-    bool isDungeon = !isRaid && (map->IsDungeon() || mapId == 229);
+    bool isDungeon = false, isRaid = false, isBattleground = false;
+    GlobalScaleConfig::GetMapEnv(map, isDungeon, isRaid, isBattleground);
 
     float radius = 150.0f;
     bool affectDungeons = false;
     bool affectRaids = false;
+    bool affectBattlegrounds = false;
     {
         std::shared_lock<std::shared_mutex> configLock(GlobalScaleConfig::ConfigRWLock);
         radius = radiusArg ? std::clamp(*radiusArg, 10.0f, 1000.0f) : GlobalScaleConfig::DynamicRankDefaultRadius;
         affectDungeons = GlobalScaleConfig::DynamicRankAffectDungeons;
         affectRaids = GlobalScaleConfig::DynamicRankAffectRaids;
+        affectBattlegrounds = GlobalScaleConfig::DynamicRankAffectBattlegroundsAndArena;
     }
 
     if (isDungeon && !affectDungeons)
@@ -4081,6 +4257,12 @@ bool global_scaling_commandscript::HandlePromoteAreaCommand(ChatHandler* handler
     if (isRaid && !affectRaids)
     {
         handler->PSendSysMessage("Dynamic Rank Promotion is disabled inside raids (set GlobalScaling.Overworld.DynamicRank.AffectRaids = 1 to allow).");
+        return false;
+    }
+
+    if (isBattleground && !affectBattlegrounds)
+    {
+        handler->PSendSysMessage("Dynamic Rank Promotion is disabled inside battlegrounds/arenas (set GlobalScaling.Overworld.DynamicRank.AffectBattlegroundsAndArena = 1 to allow).");
         return false;
     }
 
@@ -4176,7 +4358,7 @@ bool global_scaling_commandscript::HandlePromoteStatusCommand(ChatHandler* handl
 {
     GlobalScaleConfig::EnsureConfigLoaded();
 
-    bool dynEnable, dynTrash, dynElite, dynCity, dynDungeons, dynRaids;
+    bool dynEnable, dynTrash, dynElite, dynCity, dynDungeons, dynRaids, dynBgs;
     std::vector<GlobalScaleConfig::DynamicRankZone> zonesCopy;
     {
         std::shared_lock<std::shared_mutex> configLock(GlobalScaleConfig::ConfigRWLock);
@@ -4186,17 +4368,19 @@ bool global_scaling_commandscript::HandlePromoteStatusCommand(ChatHandler* handl
         dynCity = GlobalScaleConfig::DynamicRankAffectCityNPCs;
         dynDungeons = GlobalScaleConfig::DynamicRankAffectDungeons;
         dynRaids = GlobalScaleConfig::DynamicRankAffectRaids;
+        dynBgs = GlobalScaleConfig::DynamicRankAffectBattlegroundsAndArena;
         zonesCopy = GlobalScaleConfig::DynamicRankZones;
     }
 
     handler->PSendSysMessage("--- Overworld Dynamic Rank Promotion Status ---");
-    handler->PSendSysMessage("Global Overworld -> {} | Trash->Elite: {} | Elite->Boss: {} | City NPCs: {} | Dungeons: {} | Raids: {}",
+    handler->PSendSysMessage("Global Overworld -> {} | Trash->Elite: {} | Elite->Boss: {} | City NPCs: {} | Dungeons: {} | Raids: {} | BGs/Arena: {}",
         dynEnable ? "ENABLED" : "DISABLED",
         dynTrash ? "ON" : "OFF",
         dynElite ? "ON" : "OFF",
         dynCity ? "YES" : "NO",
         dynDungeons ? "YES" : "NO",
-        dynRaids ? "YES" : "NO");
+        dynRaids ? "YES" : "NO",
+        dynBgs ? "YES" : "NO");
 
     if (zonesCopy.empty())
     {
@@ -4295,51 +4479,9 @@ void Global_Scaling_UnitScript::ModifySpellDamageTaken(Unit* target, Unit* attac
 
     GlobalScaleConfig::EnsureConfigLoaded();
 
-    uint64 guid = creature->GetGUID().GetRawValue();
-    bool isScaled = false;
-    {
-        std::shared_lock<std::shared_mutex> lock(GlobalScaleConfig::CacheMutex);
-        isScaled = GlobalScaleConfig::scaledCreatures.count(guid) > 0;
-    }
-     if (!isScaled && creature->IsAlive() && !creature->isDead())
-    {
-        GlobalScaleConfig::ApplyScalingToCreature(creature, false);
-    }
-
-    bool isActivelyScaled = false;
-    float intrinsicDmgScale = 1.0f;
-    float intrinsicSpellScale = 1.0f;
-    float intrinsicCoreSpellScale = 1.0f;
-    float scaledMinDmg = 0.0f;
-    uint32 nativeLevel = 1;
-    bool isMeleeScaledUp = false;
-    {
-        std::shared_lock<std::shared_mutex> lock(GlobalScaleConfig::CacheMutex);
-        auto itCache = GlobalScaleConfig::creatureBaseStatsCache.find(guid);
-        if (itCache != GlobalScaleConfig::creatureBaseStatsCache.end())
-        {
-            isActivelyScaled = (GlobalScaleConfig::scaledCreatures.count(guid) > 0) || (itCache->second.AppliedRevision != 0);
-            intrinsicDmgScale = itCache->second.IntrinsicDmgScale;
-            intrinsicSpellScale = itCache->second.IntrinsicSpellScale;
-            intrinsicCoreSpellScale = itCache->second.IntrinsicCoreSpellScale;
-            scaledMinDmg = itCache->second.ScaledMinDmg;
-            nativeLevel = itCache->second.NativeLevel;
-            isMeleeScaledUp = (itCache->second.ScaledMinDmg > itCache->second.MinDmg * 1.05f);
-        }
-    }
-
-    if (!isActivelyScaled)
-        return;
-
-    uint8 dynRankOverride = GlobalScaleConfig::RANK_NORMAL;
-    bool hasDynRankOverride = GlobalScaleConfig::TryGetDynamicCreatureRank(guid, dynRankOverride);
-
     bool isEnabled = true;
     bool hasCustomOverride = false;
-
     float customSpellMult = 1.0f;
-    float rankMult = 1.0f;
-    float rankDmgMult = 1.0f;
     float elementalWeaponSpellMult = 0.38f;
 
     {
@@ -4347,47 +4489,85 @@ void Global_Scaling_UnitScript::ModifySpellDamageTaken(Unit* target, Unit* attac
         isEnabled = GlobalScaleConfig::Enable;
         elementalWeaponSpellMult = GlobalScaleConfig::ElementalWeaponSpellMult;
 
-        if (isEnabled)
+        if (isEnabled && spellInfo)
         {
-            if (spellInfo)
+            auto itDmg = GlobalScaleConfig::CustomDamageSpells.find(spellInfo->Id);
+            if (itDmg != GlobalScaleConfig::CustomDamageSpells.end())
             {
-                auto itDmg = GlobalScaleConfig::CustomDamageSpells.find(spellInfo->Id);
-                if (itDmg != GlobalScaleConfig::CustomDamageSpells.end())
+                customSpellMult = itDmg->second;
+                hasCustomOverride = true;
+            }
+            else
+            {
+                auto itShield = GlobalScaleConfig::CustomShieldSpells.find(spellInfo->Id);
+                if (itShield != GlobalScaleConfig::CustomShieldSpells.end())
                 {
-                    customSpellMult = itDmg->second;
+                    customSpellMult = itShield->second;
                     hasCustomOverride = true;
                 }
                 else
                 {
-                    auto itShield = GlobalScaleConfig::CustomShieldSpells.find(spellInfo->Id);
-                    if (itShield != GlobalScaleConfig::CustomShieldSpells.end())
+                    auto itMelee = GlobalScaleConfig::CustomMeleeSpells.find(spellInfo->Id);
+                    if (itMelee != GlobalScaleConfig::CustomMeleeSpells.end())
                     {
-                        customSpellMult = itShield->second;
+                        customSpellMult = itMelee->second;
                         hasCustomOverride = true;
                     }
-                    else
-                    {
-                        auto itMelee = GlobalScaleConfig::CustomMeleeSpells.find(spellInfo->Id);
-                        if (itMelee != GlobalScaleConfig::CustomMeleeSpells.end())
-                        {
-                            customSpellMult = itMelee->second;
-                            hasCustomOverride = true;
-                        }
-                      }
                 }
-            }
-
-            if (!hasCustomOverride)
-            {
-
-                GlobalScaleConfig::CreatureScaleContext ctx = GlobalScaleConfig::GetCreatureScaleContext(creature, creature->GetCreatureTemplate(), hasDynRankOverride, dynRankOverride);
-                rankMult = ctx.Mults.Spell;
-                rankDmgMult = ctx.Mults.Damage;
             }
         }
     }
 
     if (!isEnabled) return;
+
+    uint64 guid = creature->GetGUID().GetRawValue();
+    uint64 currentRevision = GlobalScaleConfig::ScalingRevision.load(std::memory_order_acquire);
+
+    bool isActivelyScaled = false;
+    bool needsScaleRefresh = false;
+    float intrinsicDmgScale = 1.0f;
+    float intrinsicSpellScale = 1.0f;
+    float intrinsicCoreSpellScale = 1.0f;
+    float scaledMinDmg = 0.0f;
+    float rankMult = 1.0f;
+    float rankDmgMult = 1.0f;
+    uint32 nativeLevel = 1;
+    bool isMeleeScaledUp = false;
+
+    auto readCache = [&]()
+    {
+        std::shared_lock<std::shared_mutex> lock(GlobalScaleConfig::CacheMutex);
+        bool inScaledSet = (GlobalScaleConfig::scaledCreatures.count(guid) > 0);
+        auto itCache = GlobalScaleConfig::creatureBaseStatsCache.find(guid);
+        if (itCache != GlobalScaleConfig::creatureBaseStatsCache.end())
+        {
+            isActivelyScaled = inScaledSet || (itCache->second.AppliedRevision != 0);
+            needsScaleRefresh = !inScaledSet || (itCache->second.AppliedRevision != currentRevision);
+            intrinsicDmgScale = itCache->second.IntrinsicDmgScale;
+            intrinsicSpellScale = itCache->second.IntrinsicSpellScale;
+            intrinsicCoreSpellScale = itCache->second.IntrinsicCoreSpellScale;
+            scaledMinDmg = itCache->second.ScaledMinDmg;
+            rankMult = itCache->second.CachedSpellMult;
+            rankDmgMult = itCache->second.CachedDamageMult;
+            nativeLevel = itCache->second.EffectiveNativeLevel;
+            isMeleeScaledUp = (itCache->second.ScaledMinDmg > itCache->second.MinDmg * 1.05f);
+        }
+        else
+        {
+            isActivelyScaled = false;
+            needsScaleRefresh = true;
+        }
+    };
+
+    readCache();
+    if (needsScaleRefresh && creature->IsAlive() && !creature->isDead())
+    {
+        GlobalScaleConfig::ApplyScalingToCreature(creature, false);
+        readCache();
+    }
+
+    if (!isActivelyScaled)
+        return;
 
     bool isWeaponBasedSpell = false;
     bool usesSpellSchoolForWeaponDmg = false;
@@ -4509,14 +4689,13 @@ void Global_Scaling_UnitScript::ModifySpellDamageTaken(Unit* target, Unit* attac
     if (hasCustomOverride)
     {
         if (customSpellMult != 1.0f)
-            damage = static_cast<int32>(damage * customSpellMult);
+            damage = SafeScaleInt32(damage, customSpellMult);
     }
     else if (isElementalWeaponSpell)
     {
         if (elementalWeaponSpellMult != 1.0f)
-            damage = static_cast<int32>(damage * elementalWeaponSpellMult);
+            damage = SafeScaleInt32(damage, elementalWeaponSpellMult);
     }
-
     else if (!isWeaponBasedSpell)
     {
         // 0x00080000u = bit 19 (SPELL_ATTR0_SCALES_WITH_CREATURE_LEVEL / legacy SPELL_ATTR0_LEVEL_DAMAGE_CALCULATION)
@@ -4549,12 +4728,11 @@ void Global_Scaling_UnitScript::ModifySpellDamageTaken(Unit* target, Unit* attac
         {
             // Fallback guard for hybrid/knockback spells where AzerothCore injected scaled weapon damage
             if (!isCoreLevelScaled && nativeSpellDmg > 5 && damage > nativeSpellDmg * 2)
-                damage = static_cast<int32>(nativeSpellDmg * totalSpellMult);
+                damage = SafeScaleInt32(nativeSpellDmg, totalSpellMult);
             else
-                damage = static_cast<int32>(damage * totalSpellMult);
+                damage = SafeScaleInt32(damage, totalSpellMult);
         }
     }
-
 }
 
 void Global_Scaling_UnitScript::ModifyPeriodicDamageAurasTick(Unit* target, Unit* attacker, uint32& damage, SpellInfo const* spellInfo)
@@ -4573,76 +4751,76 @@ void Global_Scaling_UnitScript::ModifyPeriodicDamageAurasTick(Unit* target, Unit
 
     GlobalScaleConfig::EnsureConfigLoaded();
 
-    uint64 guid = creature->GetGUID().GetRawValue();
-    bool isScaled = false;
-    {
-        std::shared_lock<std::shared_mutex> lock(GlobalScaleConfig::CacheMutex);
-        isScaled = GlobalScaleConfig::scaledCreatures.count(guid) > 0;
-    }
-    if (!isScaled && creature->IsAlive() && !creature->isDead())
-    {
-        GlobalScaleConfig::ApplyScalingToCreature(creature, false);
-    }
-
-    bool isActivelyScaled = false;
-    float intrinsicDoTScale = 1.0f;
-    float intrinsicCoreSpellScale = 1.0f;
-    uint32 nativeLevel = 1;
-    {
-        std::shared_lock<std::shared_mutex> lock(GlobalScaleConfig::CacheMutex);
-        auto itCache = GlobalScaleConfig::creatureBaseStatsCache.find(guid);
-        if (itCache != GlobalScaleConfig::creatureBaseStatsCache.end())
-        {
-            isActivelyScaled = (GlobalScaleConfig::scaledCreatures.count(guid) > 0) || (itCache->second.AppliedRevision != 0);
-            intrinsicDoTScale = itCache->second.IntrinsicDoTScale;
-            intrinsicCoreSpellScale = itCache->second.IntrinsicCoreSpellScale;
-            nativeLevel = itCache->second.NativeLevel;
-        }
-    }
-    if (!isActivelyScaled)
-        return;
-
-    uint8 dynRankOverride = GlobalScaleConfig::RANK_NORMAL;
-    bool hasDynRankOverride = GlobalScaleConfig::TryGetDynamicCreatureRank(guid, dynRankOverride);
-
     bool isEnabled = true;
     bool hasCustomOverride = false;
     float customSpellMult = 1.0f;
-    float rankMult = 1.0f;
 
     {
         std::shared_lock<std::shared_mutex> configLock(GlobalScaleConfig::ConfigRWLock);
         isEnabled = GlobalScaleConfig::Enable;
 
-        if (isEnabled)
+        if (isEnabled && spellInfo)
         {
-            if (spellInfo)
+            auto itDmg = GlobalScaleConfig::CustomDamageSpells.find(spellInfo->Id);
+            if (itDmg != GlobalScaleConfig::CustomDamageSpells.end())
             {
-                auto itDmg = GlobalScaleConfig::CustomDamageSpells.find(spellInfo->Id);
-                if (itDmg != GlobalScaleConfig::CustomDamageSpells.end())
+                customSpellMult = itDmg->second;
+                hasCustomOverride = true;
+            }
+            else
+            {
+                auto itMelee = GlobalScaleConfig::CustomMeleeSpells.find(spellInfo->Id);
+                if (itMelee != GlobalScaleConfig::CustomMeleeSpells.end())
                 {
-                    customSpellMult = itDmg->second;
+                    customSpellMult = itMelee->second;
                     hasCustomOverride = true;
                 }
-                else
-                {
-                    auto itMelee = GlobalScaleConfig::CustomMeleeSpells.find(spellInfo->Id);
-                    if (itMelee != GlobalScaleConfig::CustomMeleeSpells.end())
-                    {
-                        customSpellMult = itMelee->second;
-                        hasCustomOverride = true;
-                    }
-                }
-            }
-
-            if (!hasCustomOverride)
-            {
-                GlobalScaleConfig::CreatureScaleContext ctx = GlobalScaleConfig::GetCreatureScaleContext(creature, creature->GetCreatureTemplate(), hasDynRankOverride, dynRankOverride);
-                rankMult = ctx.Mults.DoT;
             }
         }
     }
+
     if (!isEnabled) return;
+
+    uint64 guid = creature->GetGUID().GetRawValue();
+    uint64 currentRevision = GlobalScaleConfig::ScalingRevision.load(std::memory_order_acquire);
+
+    bool isActivelyScaled = false;
+    bool needsScaleRefresh = false;
+    float intrinsicDoTScale = 1.0f;
+    float intrinsicCoreSpellScale = 1.0f;
+    float rankMult = 1.0f;
+    uint32 nativeLevel = 1;
+
+    auto readCache = [&]()
+    {
+        std::shared_lock<std::shared_mutex> lock(GlobalScaleConfig::CacheMutex);
+        bool inScaledSet = (GlobalScaleConfig::scaledCreatures.count(guid) > 0);
+        auto itCache = GlobalScaleConfig::creatureBaseStatsCache.find(guid);
+        if (itCache != GlobalScaleConfig::creatureBaseStatsCache.end())
+        {
+            isActivelyScaled = inScaledSet || (itCache->second.AppliedRevision != 0);
+            needsScaleRefresh = !inScaledSet || (itCache->second.AppliedRevision != currentRevision);
+            intrinsicDoTScale = itCache->second.IntrinsicDoTScale;
+            intrinsicCoreSpellScale = itCache->second.IntrinsicCoreSpellScale;
+            rankMult = itCache->second.CachedDoTMult;
+            nativeLevel = itCache->second.EffectiveNativeLevel;
+        }
+        else
+        {
+            isActivelyScaled = false;
+            needsScaleRefresh = true;
+        }
+    };
+
+    readCache();
+    if (needsScaleRefresh && creature->IsAlive() && !creature->isDead())
+    {
+        GlobalScaleConfig::ApplyScalingToCreature(creature, false);
+        readCache();
+    }
+
+    if (!isActivelyScaled)
+        return;
 
     bool isWeaponBasedSpell = false;
     bool hasRealPointsPerLevel = false;
@@ -4733,9 +4911,9 @@ void Global_Scaling_UnitScript::ModifyPeriodicDamageAurasTick(Unit* target, Unit
     if ((!isWeaponBasedSpell || hasCustomOverride) && totalSpellMult != 1.0f)
     {
         if (!hasCustomOverride && !isCoreLevelScaled && hasRealPointsPerLevel && nativeTickDmg > 0 && damage > nativeTickDmg * 2)
-            damage = static_cast<uint32>(nativeTickDmg * totalSpellMult);
+            damage = SafeScaleUInt32(nativeTickDmg, totalSpellMult);
         else
-            damage = static_cast<uint32>(damage * totalSpellMult);
+            damage = SafeScaleUInt32(damage, totalSpellMult);
     }
 }
 
@@ -4803,68 +4981,67 @@ void Global_Scaling_UnitScript::ModifyHealReceived(Unit* target, Unit* healer, u
 
     GlobalScaleConfig::EnsureConfigLoaded();
 
-    uint64 guid = creature->GetGUID().GetRawValue();
-    bool isScaled = false;
-    {
-        std::shared_lock<std::shared_mutex> lock(GlobalScaleConfig::CacheMutex);
-        isScaled = GlobalScaleConfig::scaledCreatures.count(guid) > 0;
-    }
-    if (!isScaled && creature->IsAlive() && !creature->isDead())
-    {
-        GlobalScaleConfig::ApplyScalingToCreature(creature, false);
-    }
-
-    bool isActivelyScaled = false;
-    float intrinsicHealScale = 1.0f;
-    float intrinsicCoreSpellScale = 1.0f;
-    uint32 nativeLevel = 1;
-    {
-        std::shared_lock<std::shared_mutex> lock(GlobalScaleConfig::CacheMutex);
-        auto itCache = GlobalScaleConfig::creatureBaseStatsCache.find(guid);
-        if (itCache != GlobalScaleConfig::creatureBaseStatsCache.end())
-        {
-            isActivelyScaled = (GlobalScaleConfig::scaledCreatures.count(guid) > 0) || (itCache->second.AppliedRevision != 0);
-            intrinsicHealScale = itCache->second.IntrinsicHealScale;
-            intrinsicCoreSpellScale = itCache->second.IntrinsicCoreSpellScale;
-            nativeLevel = itCache->second.NativeLevel;
-        }
-    }
-    if (!isActivelyScaled)
-        return;
-
-    uint8 dynRankOverride = GlobalScaleConfig::RANK_NORMAL;
-    bool hasDynRankOverride = GlobalScaleConfig::TryGetDynamicCreatureRank(guid, dynRankOverride);
-
     bool isEnabled = true;
     bool hasCustomHeal = false;
     float customHealMult = 1.0f;
-    float rankHealMult = 1.0f;
 
     {
         std::shared_lock<std::shared_mutex> configLock(GlobalScaleConfig::ConfigRWLock);
         isEnabled = GlobalScaleConfig::Enable;
 
-        if (isEnabled)
+        if (isEnabled && spellInfo)
         {
-            if (spellInfo)
+            auto it = GlobalScaleConfig::CustomHealingSpells.find(spellInfo->Id);
+            if (it != GlobalScaleConfig::CustomHealingSpells.end())
             {
-                auto it = GlobalScaleConfig::CustomHealingSpells.find(spellInfo->Id);
-                if (it != GlobalScaleConfig::CustomHealingSpells.end())
-                {
-                    customHealMult = it->second;
-                    hasCustomHeal = true;
-                }
-            }
-
-            if (!hasCustomHeal)
-            {
-                GlobalScaleConfig::CreatureScaleContext ctx = GlobalScaleConfig::GetCreatureScaleContext(creature, creature->GetCreatureTemplate(), hasDynRankOverride, dynRankOverride);
-                rankHealMult = ctx.Mults.Heal;
+                customHealMult = it->second;
+                hasCustomHeal = true;
             }
         }
     }
 
     if (!isEnabled) return;
+
+    uint64 guid = creature->GetGUID().GetRawValue();
+    uint64 currentRevision = GlobalScaleConfig::ScalingRevision.load(std::memory_order_acquire);
+
+    bool isActivelyScaled = false;
+    bool needsScaleRefresh = false;
+    float intrinsicHealScale = 1.0f;
+    float intrinsicCoreSpellScale = 1.0f;
+    float rankHealMult = 1.0f;
+    uint32 nativeLevel = 1;
+
+    auto readCache = [&]()
+    {
+        std::shared_lock<std::shared_mutex> lock(GlobalScaleConfig::CacheMutex);
+        bool inScaledSet = (GlobalScaleConfig::scaledCreatures.count(guid) > 0);
+        auto itCache = GlobalScaleConfig::creatureBaseStatsCache.find(guid);
+        if (itCache != GlobalScaleConfig::creatureBaseStatsCache.end())
+        {
+            isActivelyScaled = inScaledSet || (itCache->second.AppliedRevision != 0);
+            needsScaleRefresh = !inScaledSet || (itCache->second.AppliedRevision != currentRevision);
+            intrinsicHealScale = itCache->second.IntrinsicHealScale;
+            intrinsicCoreSpellScale = itCache->second.IntrinsicCoreSpellScale;
+            rankHealMult = itCache->second.CachedHealMult;
+            nativeLevel = itCache->second.EffectiveNativeLevel;
+        }
+        else
+        {
+            isActivelyScaled = false;
+            needsScaleRefresh = true;
+        }
+    };
+
+    readCache();
+    if (needsScaleRefresh && creature->IsAlive() && !creature->isDead())
+    {
+        GlobalScaleConfig::ApplyScalingToCreature(creature, false);
+        readCache();
+    }
+
+    if (!isActivelyScaled)
+        return;
 
     // 0x00080000u = bit 19 (SPELL_ATTR0_SCALES_WITH_CREATURE_LEVEL / legacy SPELL_ATTR0_LEVEL_DAMAGE_CALCULATION)
     bool isCoreLevelScaled = spellInfo && ((spellInfo->Attributes & 0x00080000u) != 0);
@@ -4958,7 +5135,7 @@ void Global_Scaling_UnitScript::ModifyHealReceived(Unit* target, Unit* healer, u
     }
 
     if (totalHealMult != 1.0f)
-        addhealth = static_cast<uint32>(addhealth * totalHealMult);
+        addhealth = SafeScaleUInt32(addhealth, totalHealMult);
 }
 
 Global_Scaling_ServerScript::Global_Scaling_ServerScript() : ServerScript("Global_Scaling_ServerScript") { }
@@ -4995,15 +5172,21 @@ bool Global_Scaling_ServerScript::CanPacketSend(WorldSession* session, WorldPack
 
         bool enable = false;
         bool questXpEnable = false;
+        bool questXpAffectMaxLevel = true;
         bool visualLevelEnable = true;
         {
             std::shared_lock<std::shared_mutex> configLock(GlobalScaleConfig::ConfigRWLock);
             enable = GlobalScaleConfig::Enable;
             questXpEnable = GlobalScaleConfig::QuestXPEnable;
+            questXpAffectMaxLevel = GlobalScaleConfig::QuestXPAffectMaxLevel;
             visualLevelEnable = GlobalScaleConfig::QuestXPVisualLevelEnable;
         }
 
         if (!enable || !questXpEnable || !visualLevelEnable)
+            return true;
+
+        uint32 maxPlayerLevel = sWorld->getIntConfig(CONFIG_MAX_PLAYER_LEVEL);
+        if (player->GetLevel() >= maxPlayerLevel && !questXpAffectMaxLevel)
             return true;
 
         // SMSG_QUEST_QUERY_RESPONSE layout (WotLK 3.3.5a):
@@ -5016,7 +5199,6 @@ bool Global_Scaling_ServerScript::CanPacketSend(WorldSession* session, WorldPack
         if (origQuestLevel <= 0)
             return true;
 
-        uint32 maxPlayerLevel = sWorld->getIntConfig(CONFIG_MAX_PLAYER_LEVEL);
         int32 targetLevel = static_cast<int32>(std::min<uint32>(player->GetLevel(), maxPlayerLevel));
         if (targetLevel <= origQuestLevel)
             return true;
