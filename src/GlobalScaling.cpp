@@ -364,6 +364,7 @@ namespace GlobalScaleConfig
         uint32 RangedAP;
         uint32 OriginalMaxHealth;
         uint32 ScaledMaxHealth;
+        uint32 TempScaledMaxHealth;
         uint32 OriginalMaxMana;
         uint32 OriginalArmor;
         uint32 OriginalResistances[6];
@@ -444,6 +445,7 @@ namespace GlobalScaleConfig
                 clean.AppliedBaseLevel = clean.SpawnLevel;
                 clean.HasCustomBaseLevel = false;
                 clean.AppliedRevision = 0;
+                clean.TempScaledMaxHealth = 0;
                 clean.CachedDamageMult = 1.0f;
                 clean.CachedSpellMult = 1.0f;
                 clean.CachedDoTMult = 1.0f;
@@ -545,6 +547,7 @@ namespace GlobalScaleConfig
         }
         baseStats.ScaledScale = baseStats.OriginalScale;
         baseStats.ScaledMinDmg = baseStats.MinDmg;
+        baseStats.TempScaledMaxHealth = 0;
 
         baseStats.IntrinsicHpScale = 1.0f;
         baseStats.IntrinsicDmgScale = 1.0f;
@@ -2285,6 +2288,7 @@ namespace GlobalScaleConfig
                         itBase->second.HasCustomBaseLevel = false;
                         itBase->second.ScaledScale = baseStats.OriginalScale;
                         itBase->second.AppliedRevision = 0;
+                        itBase->second.TempScaledMaxHealth = 0;
                         itBase->second.CachedDamageMult = 1.0f;
                         itBase->second.CachedSpellMult = 1.0f;
                         itBase->second.CachedDoTMult = 1.0f;
@@ -2451,6 +2455,7 @@ namespace GlobalScaleConfig
             {
                 creature->SetMaxHealth(newMaxHealth);
                 baseStats.ScaledMaxHealth = newMaxHealth;
+                baseStats.TempScaledMaxHealth = 0;
                 creature->SetHealth(std::max<uint32>(1, static_cast<uint32>(newMaxHealth * (initialHealthPct / 100.0f))));
             }
 
@@ -2679,6 +2684,9 @@ namespace GlobalScaleConfig
                     float cachedOriginalScale = 0.0f;
                     float cachedScaledScale = 0.0f;
                     float cachedScaledMinDmg = 0.0f;
+                    uint32 cachedOriginalMaxHealth = 0;
+                    uint32 cachedScaledMaxHealth = 0;
+                    uint32 cachedTempScaledMaxHealth = 0;
 
                     {
                         std::shared_lock<std::shared_mutex> lock(CacheMutex);
@@ -2699,6 +2707,9 @@ namespace GlobalScaleConfig
                                 cachedOriginalScale = baseStats.OriginalScale;
                                 cachedScaledScale = baseStats.ScaledScale;
                                 cachedScaledMinDmg = baseStats.ScaledMinDmg;
+                                cachedOriginalMaxHealth = baseStats.OriginalMaxHealth;
+                                cachedScaledMaxHealth = baseStats.ScaledMaxHealth;
+                                cachedTempScaledMaxHealth = baseStats.TempScaledMaxHealth;
 
                                 if (baseStats.Entry != creature->GetCreatureTemplate()->Entry)
                                 {
@@ -2776,14 +2787,67 @@ namespace GlobalScaleConfig
                         }
 
                         if (creature->IsInCombat()) {
+                            uint32 liveMaxHp = creature->GetMaxHealth();
+                            bool hasMaxHpAura = creature->HasAuraType(SPELL_AURA_MOD_INCREASE_HEALTH) ||
+                                                creature->HasAuraType(SPELL_AURA_MOD_INCREASE_HEALTH_PERCENT) ||
+                                                creature->HasAuraType(SPELL_AURA_MOD_INCREASE_HEALTH_2);
+
+                            // Generic safeguard for scripted temporary lower MaxHealth pools in combat (e.g., Halazzi split phase)
+                            if (!creature->IsTrigger() &&
+                                !hasMaxHpAura &&
+                                cachedOriginalMaxHealth > 0 &&
+                                cachedScaledMaxHealth > static_cast<uint32>(cachedOriginalMaxHealth * 1.15f) &&
+                                liveMaxHp > 0 &&
+                                liveMaxHp < cachedOriginalMaxHealth &&
+                                liveMaxHp != cachedTempScaledMaxHealth)
+                            {
+                                float hpRatio = static_cast<float>(cachedScaledMaxHealth) / static_cast<float>(cachedOriginalMaxHealth);
+                                uint32 newTempMaxHp = SafeScaleUInt32(liveMaxHp, hpRatio);
+
+                                if (newTempMaxHp > liveMaxHp)
+                                {
+                                    uint32 liveHp = creature->GetHealth();
+                                    uint32 damageTaken = (liveMaxHp > liveHp) ? (liveMaxHp - liveHp) : 0u;
+                                    uint32 newHp = (liveHp >= liveMaxHp / 2u)
+                                        ? (newTempMaxHp > damageTaken ? (newTempMaxHp - damageTaken) : 1u)
+                                        : std::max<uint32>(1u, static_cast<uint32>(static_cast<double>(newTempMaxHp) * (static_cast<double>(liveHp) / static_cast<double>(liveMaxHp))));
+
+                                    creature->SetMaxHealth(newTempMaxHp);
+                                    creature->SetHealth(std::min(newHp, newTempMaxHp));
+
+                                    {
+                                        std::unique_lock<std::shared_mutex> lock(CacheMutex);
+                                        auto itBase = creatureBaseStatsCache.find(guid);
+                                        if (itBase != creatureBaseStatsCache.end())
+                                            itBase->second.TempScaledMaxHealth = newTempMaxHp;
+                                    }
+                                }
+                            }
+                            else if (cachedTempScaledMaxHealth != 0 && liveMaxHp == cachedScaledMaxHealth)
+                            {
+                                std::unique_lock<std::shared_mutex> lock(CacheMutex);
+                                auto itBase = creatureBaseStatsCache.find(guid);
+                                if (itBase != creatureBaseStatsCache.end())
+                                    itBase->second.TempScaledMaxHealth = 0;
+                            }
+
                             if (cachedScaledMinDmg > 0.0f &&
                                 std::abs(creature->GetFloatValue(UNIT_FIELD_MINDAMAGE) - cachedScaledMinDmg) > 1.0f)
                             {
                                 ApplyScalingToCreature(creature, true);
                             }
                         } else if (!IsPlayerOwnedOrControlled(creature) && creature->IsAlive() && !creature->isDead()) {
+                            if (cachedTempScaledMaxHealth != 0)
+                            {
+                                std::unique_lock<std::shared_mutex> lock(CacheMutex);
+                                auto itBase = creatureBaseStatsCache.find(guid);
+                                if (itBase != creatureBaseStatsCache.end())
+                                    itBase->second.TempScaledMaxHealth = 0;
+                            }
+
                             bool hasSizeOverride = (cachedScaledScale > 0.0f) && (std::abs(cachedScaledScale - cachedOriginalScale) > 0.001f);
                             if (!creature->IsTrigger() && hasSizeOverride &&
+
                                 !creature->HasAuraType(SPELL_AURA_MOD_SCALE) &&
                                 !creature->HasAuraType(SPELL_AURA_TRANSFORM) &&
                                 !creature->HasAuraType(SPELL_AURA_MOD_SHAPESHIFT) &&
