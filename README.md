@@ -18,6 +18,8 @@ Instead of flat, one-size-fits-all multipliers, all default settings are tuned a
 
 *⚠️ **Important Note:** This module scales non-critter creatures, quest XP/gold rewards, and corpse money drops **dynamically in memory** (on-the-fly). **It makes zero permanent changes to your server database (SQL)**. If you disable the module or change your configuration, creatures cleanly revert to their native Blizzard default values without requiring a database rollback.*
 
+- **Low Overhead & Bot-Friendly:** Single-commit RAM cache updates, cached per-creature combat multipliers, and proximity-deduplicated watchdog scans keep CPU and memory usage minimal even on servers running `mod-playerbots`.
+
 ---
 
 ## 🎯 What to Expect (Design Philosophy & Baselines)
@@ -30,10 +32,12 @@ When installing this module with the default configuration (`mod_global_scaling.
 - **25-Man & 40-Man Raids (MC, BWL, AQ40, TBC 25-Man, WotLK 25-Man):** Calibrated toward **Icecrown Citadel 25-Man Heroic / Ruby Sanctum 25-Man Heroic**.
 - **World Bosses (Kazzak, Doomwalker, Azuregos, Dragons of Nightmare):** Individually overridden to Level 83 Skull Bosses calibrated toward **Icecrown Citadel 25-Man Heroic / Ruby Sanctum 25-Man Heroic**.
 - **Legacy Rewards (Optional Quest XP & Corpse Money):** Corpse copper/silver/gold scales automatically toward WotLK baselines via the startup `BaseGold` median table (enabled by default), while optional `QuestXP.dbc` scaling keeps legacy quests rewarding during leveling and converts scaled XP into bonus gold at Level 80.
+- **Battlegrounds & Arenas:** Excluded by default (`GlobalScaling.AffectBattlegroundsAndArena = 0`) to preserve native PvP NPC tuning in maps like Alterac Valley and Isle of Conquest, and can be enabled optionally in the config.
 
-> **Balancing Note (v2.1.1):** Following the recent v2.1.1 updates, the scaling architecture has reached near-complete standardization (barring any undiscovered bugs). To avoid disrupting existing setups—especially for users who prefer using **Global Multipliers** to increase or decrease difficulty, the current overworld, instance, and raid multiplier configuration will serve as a default "not too easy, not too hard" baseline geared toward WotLK endgame progression (ICC / Ruby Sanctum gear level). These defaults will remain unchanged unless, of course, an even better architecture is developed.
+> **Balancing Note (v2.1.3):** With the scaling architecture standardized since v2.1.1 (barring any undiscovered bugs) and v2.1.3 focusing strictly on quality-of-life, performance, and optional features like Battlegrounds/Arena support, no balance values have been altered. To avoid disrupting existing setups—especially for users who prefer using **Global Multipliers** to increase or decrease difficulty—the current overworld, instance, and raid multiplier configuration remains the default "not too easy, not too hard" baseline geared toward WotLK endgame progression (ICC / Ruby Sanctum gear level). These defaults will stay unchanged unless, of course, an even better architecture is developed.
 >
 > From there, feel free to handle final balancing however you see fit via `mod_global_scaling.conf`—increase multipliers for a tougher challenge, or lower them (even below `1.0`) to tailor the experience to your liking.
+
 
 ---
 
@@ -118,7 +122,8 @@ Every single dungeon and raid map ID in Vanilla, TBC, and WotLK is pre-configure
 - **`BossNonSkull`** (`rank == 2`, or dungeon boss / `ForceBossCreatures`) — Dungeon bosses, rare-elite bosses & some elite adds
 - **`BossSkull`** (`rank == 3`) — Raid bosses & some Skull elite adds
 - **`Trigger`** (`rank == 5` / `IsTrigger`) — Environmental hazards, traps & invisible casters (only GMs can see them)
-
+- **Auto-Discovered Custom Instances:** Need to configure a custom map or extra difficulty? Add any `GlobalScaling.Instance.<mapId>.<difficulty>.Rank.*` block directly in `mod_global_scaling.conf`—it is picked up automatically on startup or `.reload config` with zero C++ changes.
+  
 ### 6. Custom Overrides (Creatures, Spells, and Visual Model Size)
 Fine-tune specific encounters without recompiling:
 - **`GlobalScaling.CustomCreatures`:** Override Base Level, HP, Mana, Melee, Spell, Armor, Resistance, Gold, Heal, and DoT multipliers for specific NPC Entry IDs.
@@ -148,7 +153,7 @@ Turn any Overworld area into a high-stakes dungeon or raid dynamically via confi
   - **Combined Mode (`both`)**: Regular mobs become Elites and existing Elites become Bosses in the same zone, creating an instant improvised Overworld raid.
 - **Strict Safeguards**:
   - **Promotion-Only (No Downgrades & No Chaining)**: Higher-ranked creatures (such as existing World Bosses or Faction Leaders) are not downgraded, and Normal mobs do not chain-jump straight from Normal to Boss.
-  - **Safe Exclusions**: Triggers, invisible/non-selectable/non-attackable utility NPCs, critters, and player-owned pets are strictly excluded. Dungeons and Raids are unaffected by default (`AffectDungeons = 0` and `AffectRaids = 0`).
+  - **Safe Exclusions**: Triggers, invisible/non-selectable/non-attackable utility NPCs, critters, and player-owned pets are strictly excluded. Battlegrounds, Arenas, Dungeons, and Raids are unaffected by default (`AffectBattlegroundsAndArena = 0`, `AffectDungeons = 0`, and `AffectRaids = 0`).
   - **Optional Capital City Raids (`AffectCityNPCs`)**: City and faction NPCs (guards, civilians, vendors, faction officers) are excluded by default (`0`), but can be enabled in the config or live via `.gscaling promote city on` to turn enemy towns and capitals into improvised raids.
 - **Synchronized Visual Scaling & Live Portrait Frames (`VisualRankUpdate.Enable = 1`):** Promoted creatures automatically inherit the matching `SizeOverride` visual scale for their new effective rank, and the server pushes modified `SMSG_CREATURE_QUERY_RESPONSE` packets to nearby players so gold Elite dragons, silver Rare dragons, and Boss skulls (`??`) update in-game with no client patches or SQL changes. *(Note: Re-targeting a creature may be needed if it was already selected during a live command; because WotLK 3.3.5a caches rank per `Entry ID`, nearby creatures sharing the same Entry temporarily share the frame until reverted.)*
 
@@ -224,8 +229,8 @@ All module commands are grouped under `.gscaling`:
 | Command | Security Level | Description |
 | :--- | :--- | :--- |
 | `.gscaling info` | Player | Displays current module status, fixed base levels, `FollowPlayer` and `FollowInstanceLeader` states, scaling engine (`CreatureBaseStats`), elemental armor-bypass compensation multipliers, Dynamic Overworld Rank promotion flags, `QuestXP.dbc` settings, and `BaseGold` loot money settings. |
-| `.gscaling status` | Player | Inspects the currently targeted creature: native vs. effective rank, rank source, active `[FOLLOW]` / `[LEADER]` / `[CUSTOM MOB]` / `[ELEMENTAL MELEE]` tags, multipliers, and final stats. |
-| `.gscaling promote status` | Player | Displays global Overworld promotion settings and lists all active dynamic promoted areas with coordinates and radii. |
+| `.gscaling status` | Player | Inspects the selected creature's environment, native vs. effective rank, active config multipliers, intrinsic `CreatureBaseStats` scaling ratios (`HP`, `Dmg`, `Spell`, `DoT`, `Heal`, `CoreSpell`), effective loot gold multiplier, and final live stats. |
+| `.gscaling promote status` | Player | Displays global Overworld promotion settings and lists all active dynamic promoted areas with coordinates and radius. |
 | `.gscaling toggle` | Administrator | Toggles Global Scaling ON or OFF live and refreshes nearby creatures (or the entire instance), cleanly reverting stats and visual portraits when disabled. |
 | `.gscaling update` | Administrator | Forces an immediate re-scan and stat/portrait refresh on nearby Overworld creatures (`UpdateDistance` / `FollowPlayer.Radius`) or the entire current Dungeon/Raid (`5000 yd`). |
 | `.gscaling setrank <rank\|reset>` | Administrator | Overrides the targeted creature's effective rank live (`0`/`normal`/`trash`, `1`/`elite`/`commander`, `2`/`rareelite`/`bossnonskull`, `3`/`boss`/`skull`, `4`/`rare`) or clears the override (`reset`/`clear`/`off`). |
@@ -310,16 +315,16 @@ All module commands are grouped under `.gscaling`:
    ```bash
    cd /path/to/azerothcore-wotlk/modules
    git clone https://github.com/mama128/mod-global-scaling.git mod-global-scaling
-
    ```
 2. Re-run **CMake** and compile your AzerothCore solution.
 3. Copy `mod_global_scaling.conf.dist` to your server's `configs/modules/` directory and rename it to `mod_global_scaling.conf`.
 4. Start `worldserver` and customize `mod_global_scaling.conf` to fit your server's balance preferences.
 
-### Upgrading from `v1.x`, `v2.0.0`, or `v2.1.x` to `v2.1.2`
+### Upgrading from `v1.x`, `v2.0.0`, or `v2.1.x` to `v2.1.3`
 - **From `v1.x`:** Replace your active `configs/modules/mod_global_scaling.conf` with a fresh copy of `mod_global_scaling.conf.dist` (legacy `MinNativeLevel`, `CatchUp.*`, and `Exponent.*.{HP|Mana|Damage|Armor}` keys were removed, and `.Gold` multipliers were recalibrated for the `BaseGold` table), then re-apply any custom overrides.
 - **From `v2.0.0`:** Copy the new `GlobalScaling.QuestXP.*` and `GlobalScaling.Gold.*` blocks into your active `mod_global_scaling.conf`, and bring Overworld/Instance `.Gold` multipliers in line with `mod_global_scaling.conf.dist` (`1.0`–`2.0` defaults).
-- **From `v2.1.0` / `v2.1.1`:** No `.conf` changes required—simply pull the latest C++ source and recompile.
+- **From `v2.1.0` / `v2.1.1` / `v2.1.2`:** Pull the latest C++ source, recompile, and optionally add `GlobalScaling.AffectBattlegroundsAndArena = 0` and `GlobalScaling.Overworld.DynamicRank.AffectBattlegroundsAndArena = 0` to your active `mod_global_scaling.conf` to avoid startup missing-property warnings (both default to `0` if omitted).
+
 
 ---
 
@@ -341,10 +346,10 @@ GlobalScaling.CustomCreatures = "MOB_ENTRY 80 1.2 1.0 1.0 1.0 1.0 1.0 1.0 1.0 1.
 - **The Fix:** Tune the pet's `Spell` or `Damage` multiplier directly in `GlobalScaling.CustomCreatures` (or target its specific ability via `GlobalScaling.CustomDamageSpells`).
 
 ### Console Warning: `Missing property GlobalScaling... in config file`
-Make sure you replaced or updated your active **`configs/modules/mod_global_scaling.conf`** file inside your build directory (not just `mod_global_scaling.conf.dist` in the source folder) with all current keys (`GlobalScaling.QuestXP.*`, `GlobalScaling.Gold.*`, `GlobalScaling.FollowInstanceLeader.*`, `GlobalScaling.ForceBossCreatures`, `GlobalScaling.SizeOverride.AffectFriendlyNPCs`, etc.).
+Make sure you replaced or updated your active **`configs/modules/mod_global_scaling.conf`** file inside your build directory (not just `mod_global_scaling.conf.dist` in the source folder) with all current keys (`GlobalScaling.AffectBattlegroundsAndArena`, `GlobalScaling.QuestXP.*`, `GlobalScaling.Gold.*`, `GlobalScaling.FollowInstanceLeader.*`, `GlobalScaling.ForceBossCreatures`, `GlobalScaling.SizeOverride.AffectFriendlyNPCs`, etc.).
 
 ### How do I check which multipliers a mob is using in-game?
-Select the creature and type `.gscaling status`. It displays both its Master Entry (`creature->GetEntry()`) and Difficulty Entry (`cInfo->Entry`), its active environment (`Overworld`, `Dungeon`, `Raid`, or `[CUSTOM MOB]`), and its final calculated multipliers.
+Select the creature and type `.gscaling status`. It displays its Master Entry (`creature->GetEntry()`) and Difficulty Entry (`cInfo->Entry`), its active environment (`Overworld`, `Dungeon`, `Raid`, `Battleground/Arena`, or `[CUSTOM MOB]`), its config multipliers, its intrinsic `CreatureBaseStats` scaling ratios, its effective loot gold multiplier, and its final live stats.
 
 ### How do I reload changes made to `mod_global_scaling.conf` without restarting the server?
 Run `.reload config` followed by `.gscaling update` in-game to immediately apply your new multipliers and visual sizes to all nearby creatures.
