@@ -2,6 +2,28 @@
 
 All notable changes to **`mod-global-scaling`** are documented in this file.
 
+---
+
+## [2.1.3] - 2026-12-17
+
+### Added
+- `GlobalScaling.AffectBattlegroundsAndArena` (default `0`) to optionally enable or keep scaling disabled inside Battlegrounds and Arenas.
+- `GlobalScaling.Overworld.DynamicRank.AffectBattlegroundsAndArena` (default `0`) to control dynamic rank promotion inside Battlegrounds and Arenas.
+- Auto-discovery of custom `GlobalScaling.Instance.<map>.<diff>.Rank.*` configuration keys via `sConfigMgr->GetKeysByString` (no recompilation needed for custom instances/difficulties).
+- Intrinsic `CreatureBaseStats` ratios (`HP`, `Dmg`, `Spell`, `DoT`, `Heal`, `CoreSpell`) and effective loot gold multiplier readout in `.gscaling status`.
+
+### Improved
+- Reduced `CacheMutex` write contention in `ApplyScalingToCreature` from up to 6 write locks to a single commit per scaling pass.
+- Cached combat multipliers (`Damage`, `Spell`, `DoT`, `Heal`) per creature to avoid redundant `ConfigRWLock` lookups and `GetCreatureScaleContext` recalculations on every spell hit, DoT tick, or heal tick.
+- Added proximity deduplication in `SchedulePlayerScalingWatchdog` to prevent redundant grid scans when multiple players or playerbots are grouped together.
+- Skipped redundant `ScheduleAttackableSync` polling on creatures that spawn already attackable, and avoided unnecessary in-combat damage rewrites when `UNIT_FIELD_MINDAMAGE` has not drifted.
+- Reduced per-creature cache footprint by removing unused `OriginalStats[2]` and freed per-player `playerSentVisualRanks` entries on logout.
+
+### Fixed
+- Persisted `EffectiveNativeLevel` in `CachedBaseStats` so combat spell/DoT/heal hooks use the resolved baseline on summoned/encounter triggers.
+- Added overflow-safe clamping (`SafeScaleInt32` / `SafeScaleUInt32`) in spell damage, periodic damage, and heal hooks.
+- Unified Dungeon / Raid / Battleground environment checks via a single `GetMapEnv` helper.
+- Prevented max-level quests from visually scaling in `SMSG_QUEST_QUERY_RESPONSE` when `GlobalScaling.QuestXP.AffectMaxLevel = 0`.
 
 ---
 
