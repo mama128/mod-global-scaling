@@ -84,6 +84,7 @@
 GlobalScaling.Enable = 1
 GlobalScaling.AffectDungeons = 1
 GlobalScaling.AffectRaids = 1
+GlobalScaling.AffectBattlegroundsAndArena = 0
 GlobalScaling.BaseLevel = 80
 GlobalScaling.Dungeon.BaseLevel = 80
 GlobalScaling.Raid.BaseLevel = 80
@@ -243,7 +244,7 @@ GlobalScaling.FollowInstanceLeader.PriorityOverNamed = 1
 #                     0 - (Disabled - keep native quest levels/colors in Quest Log)
 #
 
-GlobalScaling.QuestXP.Enable = 0
+GlobalScaling.QuestXP.Enable = 1
 GlobalScaling.QuestXP.Mult = 1.0
 GlobalScaling.QuestXP.AffectMaxLevel = 1
 GlobalScaling.QuestXP.MaxLevelGoldMult = 1.0
@@ -363,9 +364,10 @@ GlobalScaling.ForceCreatureRanks = ""
 GlobalScaling.Overworld.DynamicRank.Enable = 0
 GlobalScaling.Overworld.DynamicRank.AffectDungeons = 0
 GlobalScaling.Overworld.DynamicRank.AffectRaids = 0
+GlobalScaling.Overworld.DynamicRank.AffectBattlegroundsAndArena = 0
 GlobalScaling.Overworld.DynamicRank.AffectCityNPCs = 1
-GlobalScaling.Overworld.DynamicRank.PromoteNormalToElite = 0
-GlobalScaling.Overworld.DynamicRank.PromoteEliteToBoss = 0
+GlobalScaling.Overworld.DynamicRank.PromoteNormalToElite = 1
+GlobalScaling.Overworld.DynamicRank.PromoteEliteToBoss = 1
 GlobalScaling.Overworld.DynamicRank.DefaultRadius = 150.0
 GlobalScaling.VisualRankUpdate.Enable = 1
 
