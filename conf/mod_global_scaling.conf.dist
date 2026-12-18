@@ -78,7 +78,9 @@
 #        Description: Comma- or space-separated list of Creature Entry IDs
 #                     (master or difficulty entry) completely ignored by Global
 #                     Scaling (e.g., "12345, 67890").
-#        Default:     ""
+#                     Dummies : Heroic (31146), Grandmaster's (31144), Ebon Knight's (32546), Veteran's (32543),
+#                     Disciple's (32542), Expert (31143), Initiate's (32541, 32545), Training (32666, 32667)
+#        Default:     "31144,31146,32546,32543,32542,31143,32541,32545,32666,32667"
 #
 
 GlobalScaling.Enable = 1
@@ -93,7 +95,7 @@ GlobalScaling.PeriodicCheckInterval = 1000
 GlobalScaling.UpdateDistance = 150.0
 
 GlobalScaling.ExcludedMaps = ""
-GlobalScaling.ExcludedCreatures = ""
+GlobalScaling.ExcludedCreatures = "31144,31146,32546,32543,32542,31143,32541,32545,32666,32667"
 
 # ==============================================================================
 # FOLLOW NAMED PLAYER LEVEL (SOLO / SINGLE-REFERENCE SCALING MODE)
