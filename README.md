@@ -284,6 +284,9 @@ All module commands are grouped under `.gscaling`:
 <img width="4096" height="2016" alt="B10" src="https://github.com/user-attachments/assets/a096aa9a-5995-46dd-8d07-d965f996242e" />
 <img width="4090" height="2010" alt="B11" src="https://github.com/user-attachments/assets/872ccac9-0b37-4928-8ca0-158fe20380ee" />
 <img width="4094" height="2020" alt="B12" src="https://github.com/user-attachments/assets/136f0de9-e8e9-4c02-b9b7-e2bb0a9c0f6a" />
+
+## ↓ Starting this point, screenshots are from v1.X.X back then the architecture wasn't using **AzerothCore's native `CreatureBaseStats` (`creature_classlevelstats`) engine**
+
 <img width="3686" height="1944" alt="Sans titreaaAAAAAAAAAA" src="https://github.com/user-attachments/assets/954379ee-40b4-47da-a316-eacda42aca72" />
 <img width="3686" height="1944" alt="Sans titreaaAAAAAAAAA" src="https://github.com/user-attachments/assets/70fedfdf-2dda-45ce-9de3-f3a4ba56066e" />
 <img width="4096" height="2160" alt="Sans titreaaAAAAAAAA" src="https://github.com/user-attachments/assets/43590c36-2297-4594-84b2-02e3898f2874" />
