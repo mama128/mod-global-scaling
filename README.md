@@ -95,7 +95,7 @@ Scale legacy corpse copper drops cleanly without arbitrary exponential formulas 
 - **Hostile Healing & Player Proc Protection:** Prevents player/playerbot healing or proc-based heals triggered from boss debuffs (such as *Judgement of Light*, *Seal of Light*, and *Vampiric Embrace*) from healing hostile creatures or being amplified by enemy heal multipliers.
 - **Invisible Trigger & Boss Hazard Protection:** Traps, poison clouds, invisible caster triggers (`Rank.Trigger`), and untargetable/non-attackable boss hazards (such as *Zul'jin*'s *Feather Vortex*) scale their spell/DoT damage without having their level or visual model size altered, and automatically inherit their summoner's or instance map's native level/expansion baseline (`ResolveEffectiveNativeBaseline`) so placeholder low levels or mis-flagged `exp = 0` entries cannot trigger extreme spell spikes.
 - **Native Level Preservation:** Creatures whose native spawn level is already higher than the calculated target level are not down-scaled, preserving their native `WeaponSkill` (`Level * 5`) against tanks.
-- **Dynamic Combat, Respawn & Scripted Boss Tracking:** Per-creature periodic checks, combat hooks, and a lightweight player-side scaling watchdog (`player->m_Events`) ensure that tank debuffs on pull (e.g., *Demoralizing Shout*, *Thunder Clap*), phase shifts, respawns, or scripted boss `Reset()` / `KillAllEvents(false)` routines (such as *Halazzi* in Zul'Aman) do not revert a creature's stats or strip scaling before combat.
+- **Dynamic Combat, Respawn & Scripted Boss Tracking:** Per-creature periodic checks, combat hooks, and a lightweight player-side scaling watchdog (`player->m_Events`) ensure that tank debuffs on pull (e.g., *Demoralizing Shout*, *Thunder Clap*), phase shifts, temporary lower max-health combat phases (such as *Halazzi*'s split phase), respawns, or scripted boss `Reset()` / `KillAllEvents(false)` routines do not revert a creature's stats or strip scaling before or during combat.
 - **Enemy Pet & Summon Scaling:** Summoned enemy pets (such as Murloc *Crawlers*) scale cleanly via `CreatureBaseStats` using their spawned level so their health, melee hits, and abilities remain balanced.
 - **Reflected Spell Protection:** Automatically detects and ignores high-rank player spells reflected back by low-level creatures (e.g., *Obsidian Sentinel* or *Thorns*/*Fire Shield* effects) when `spellInfo->SpellLevel >= 71` on lower-level native mobs or when `SPELL_AURA_REFLECT_SPELLS` is active.
 - **Mana Burn & Power Drain Protection:** Direct and periodic mana burn/drain effects (`SPELL_EFFECT_POWER_BURN`, `SPELL_EFFECT_POWER_DRAIN`, `SPELL_AURA_PERIODIC_MANA_LEECH`) are excluded from spell damage multipliers unless manually overridden in `CustomDamageSpells`. This preserves their native tooltip behavior (e.g., `0.5` damage per point of mana drained) and prevents double-dipping against Level 80 player mana pools.
@@ -201,13 +201,23 @@ By default, `mod-global-scaling` scales enemies to fixed target levels (`GlobalS
 
 ---
 
-#### 8.3 Upward-Only Scaling & Clean Revert Safeguard (No Level Downgrading)
+#### 8.3 Upward-Only Level Scaling & Clean Revert Safeguard (No Level Downgrading)
 
-By design, `mod-global-scaling` **only scales creatures upward or cleanly reverts them to their cached native stats**—it does not downgrade a creature below its native `SpawnLevel`.
+By design, `mod-global-scaling` **never downgrades a creature's level below its native `SpawnLevel`**—level scaling is strictly upward-only (or cleanly reverted to cached native stats when disabled). However, **reducing stats below their native values using multipliers below `1.0` is fully supported**.
 
 - **Higher-level zones stay dangerous:** If your tracked character is Level 25 and enters a Level 50 zone, those enemies remain Level 50 rather than scaling down to 25.
 - **Re-scaling downward between two scaled levels works safely:** If a native Level 10 mob was previously scaled to Level 80 and you switch to `.gscaling follow me` on a Level 25 character, it cleanly recalculates from its cached native Level 10 baseline up to Level 25 (never below Level 10).
-- **Why downgrading is intentionally excluded:** Even though base stats now use `CreatureBaseStats`, WotLK 3.3.5a's spell/DoT/heal exponents, flat DBC spell `BasePoints`, aggro radii, and scripted high-level boss mechanics do not scale symmetrically in reverse, and forcing high-level encounters down to low levels leads to erratic spell damage and mechanical mismatches.
+- **Stats can still be lowered below native values (multipliers `< 1.0`):** While a creature's *level* will never drop below its native `SpawnLevel`, you can still tune its *stats* (HP, melee/spell damage, DoTs, heals, armor, etc.) below their native baseline at any time by setting configuration multipliers below `1.0` (e.g., `0.5` for 50% HP or damage on native Level 80 content).
+
+> **Why downleveling is intentionally excluded**
+> While downleveling is not strictly impossible to implement, `mod-global-scaling` keeps level scaling strictly upward-only by design for four reasons:
+>
+> * **3.3.5a progression remains upward-gated:** Quest acceptance minimums, instance entry requirements, and loot `RequiredLevel` thresholds do not scale down, leaving downleveled high-level zones without a functional questing or gearing loop.
+> * **Breaks the plug-and-play philosophy:** Properly addressing those progression gates and hardcoded encounter limits would require direct server-side or database modifications, contradicting this module's core goal of remaining non-destructive and plug-and-play.
+> * **Asymmetric encounter mechanics:** Flat DBC spell `BasePoints`, hardcoded C++ `CastCustomSpell` damage and shields, aggro radius, and scripted vehicle/siege encounters are tuned for their native tier and behave erratically when forced downward.
+> * **Protecting upscaling quality:** Even with dedicated safeguards in place, supporting bidirectional level scaling requires dual-direction heuristics (re-caching, stat-revert checks, and temporary combat HP handling) that inevitably add complexity and impact the quality and reliability of the upward-scaling engine—risking interference with weakened phases or scripted stat changes on upscaled encounters.
+>
+> Anyone using this codebase as a foundation to add downleveling should keep all of these limitations, server-side trade-offs, and potential impacts on upscaling stability in mind.
 
 ---
 
@@ -219,6 +229,7 @@ By design, `mod-global-scaling` **only scales creatures upward or cleanly revert
 - **Corpse Loot Money & Grid Unloads:** Slain creatures keep the exact `BaseGold` multiplier cached at the level they were killed, even if you level up before looting. Only if you travel far enough away for the server to unload the map grid before returning will the corpse safely fall back to its native copper drop.
 - **Economy Check When Upgrading Old `.conf` Files:** Because `v2.1.0` automatically scales legacy corpse money via the `BaseGold` table, keeping old `v1.x` Overworld/Instance `.Gold` multipliers (`5.0`–`15.0`) will over-inflate drops. Use a fresh `mod_global_scaling.conf.dist` and check column 9 (`Gold`) in any personal `GlobalScaling.CustomCreatures` entries.
 - **Live Portrait Frame Refresh:** When `VisualRankUpdate.Enable = 1`, portrait borders (gold/silver dragons and boss skulls) update via server packets. If a creature was already targeted when running a live GM command (`.gscaling setrank`, `.gscaling promote`, `.gscaling toggle`), deselect and re-target it to refresh its unit frame.
+- **Target Dummies (`.die` / `.resp`):** If your target dummies don't revert their stats—especially Grandmaster and Heroic dummies—use `.die` followed by `.resp` to force a clean reload, as they can't be killed normally.
 
 ---
 
@@ -285,7 +296,7 @@ All module commands are grouped under `.gscaling`:
 <img width="4090" height="2010" alt="B11" src="https://github.com/user-attachments/assets/872ccac9-0b37-4928-8ca0-158fe20380ee" />
 <img width="4094" height="2020" alt="B12" src="https://github.com/user-attachments/assets/136f0de9-e8e9-4c02-b9b7-e2bb0a9c0f6a" />
 
-## ↓ Starting this point, screenshots are from v1.X.X back then the architecture wasn't using **AzerothCore's native `CreatureBaseStats` (`creature_classlevelstats`) engine**
+**↓ From this point on, screenshots are from `v1.x.x`, before the module switched to AzerothCore's native `CreatureBaseStats` (`creature_classlevelstats`) engine.**
 
 <img width="3686" height="1944" alt="Sans titreaaAAAAAAAAAA" src="https://github.com/user-attachments/assets/954379ee-40b4-47da-a316-eacda42aca72" />
 <img width="3686" height="1944" alt="Sans titreaaAAAAAAAAA" src="https://github.com/user-attachments/assets/70fedfdf-2dda-45ce-9de3-f3a4ba56066e" />
@@ -331,7 +342,7 @@ All module commands are grouped under `.gscaling`:
 
 ---
 
-## Troubleshooting & FAQ
+## ❓ Troubleshooting & FAQ
 
 ### Why don't all Level 80 non-elite enemies have the standard ~12,600 HP?
 Because `mod-global-scaling` scales directly from AzerothCore's `creature_classlevelstats` table while preserving Blizzard's native creature templates, non-elite health at Level 80 varies intentionally for two main reasons:
@@ -372,10 +383,11 @@ In AzerothCore (`creature_template.dmgschool != 0`), a few elemental bosses deal
 
 ```ini
 # Format: "EntryID BaseLvl HP Mana Dmg Spell Armor Res Gold Heal DoT"
-# Example for Noxxion (13282), Lord Incendius (9017), Pyroguard Emberseer (9816),
-# Hydrospawn (13280), Baron Geddon (12056), Viscidus (15299), Pandemonius N/H (18341, 20604), and Hydross (21216):
-GlobalScaling.CustomCreatures = "13282 83 19.0 7.0 12.0 5.5 1.0 1.0 1.2 5.5 3.0,9017 83 17.0 7.0 10.5 4.5 1.0 1.0 1.2 4.5 2.6,9816 83 16.0 7.0 9.5 4.0 1.0 1.0 1.2 4.0 2.5,13280 83 16.0 7.0 10.0 4.0 1.0 1.0 1.2 4.0 2.5,12056 83 85.0 5.5 7.5 2.5 1.0 1.0 1.2 2.5 1.8,15299 83 55.0 5.5 6.5 2.0 1.0 1.0 1.2 2.0 1.5,18341 83 12.0 7.0 2.8 3.0 1.0 1.0 1.2 3.0 2.0,20604 83 9.0 7.0 2.6 3.0 1.0 1.0 1.2 3.0 2.0,21216 83 16.0 1.5 2.2 2.0 1.0 1.0 1.2 2.0 1.5"
+# Note: CustomCreatures bypasses ElementalMeleeMult and multiplies on top of CreatureBaseStats.
+# Example (Noxxion 13282, Lord Incendius 9017, Baron Geddon 12056, Pandemonius N/H 18341/20604):
+GlobalScaling.CustomCreatures = "13282 83 1.5 1.0 0.55 1.0 1.0 1.0 1.0 1.0 1.0,9017 83 1.5 1.0 0.55 1.0 1.0 1.0 1.0 1.0 1.0,12056 83 3.5 1.0 0.60 1.0 1.0 1.0 1.0 1.0 1.0,18341 83 1.5 1.0 0.50 1.0 1.0 1.0 1.0 1.0 1.0,20604 83 1.5 1.0 0.50 1.0 1.0 1.0 1.0 1.0 1.0"
+
 ```
 
 ### Disclaimer: How much of this module was AI made?
-I'm not gonna beat around the bush—98–99% was AI-made. I mostly did corrections, added features here and there, prompted my numerous ideas, and spent weeks testing every aspect of the game I came across before putting it online. A friend IRL enjoys this mod, so I decided to share it, knowing many won't accept something that AI-made.
+I'm not gonna beat around the bush—98–99% was AI-made. I mostly did corrections, added features here and there, prompted my numerous ideas, and spent weeks testing every aspect of the game I came across before putting it online. A friend IRL enjoys this mod, so I decided to share it, knowing many won't accept something this AI-made.
