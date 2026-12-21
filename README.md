@@ -24,6 +24,9 @@ Instead of flat, one-size-fits-all multipliers, all default settings are tuned a
 
 ## 🎯 What to Expect (Design Philosophy & Baselines)
 
+<details>
+<summary><strong>Click to view Tier 10 endgame baselines & v2.1.3 balancing note</strong></summary>
+
 When installing this module with the default configuration (`mod_global_scaling.conf.dist`), players can expect the entire world of Azeroth, Outland, and Northrend to be calibrated around **Tier 10 (Patch 3.3.5a) endgame standards**:
 
 - **Overworld Zones (Vanilla, TBC, WotLK):** All eligible creatures & NPCs (excluding critters) are scaled to Level 80+ (+1 for Elites/Rares, +2 for Rare Elites, +3 for Bosses), turning questing zones and outdoor elite areas into max-level endgame zones with consistent WotLK Level 80 baselines across expansions.
@@ -38,12 +41,15 @@ When installing this module with the default configuration (`mod_global_scaling.
 >
 > From there, feel free to handle final balancing however you see fit via `mod_global_scaling.conf`—increase multipliers for a tougher challenge, or lower them (even below `1.0`) to tailor the experience to your liking.
 
+</details>
 
 ---
 
 ## ✨ Key Features
 
-### 1. Exact `CreatureBaseStats` Scaling, Vanilla Drift Normalization & Spell Exponents
+<details>
+<summary><strong>1. Exact <code>CreatureBaseStats</code> Scaling, Vanilla Drift Normalization & Spell Exponents</strong></summary>
+
 Rather than approximating stat growth with exponential curves across expansions, `v2.x` computes scaling ratios directly from AzerothCore's **`creature_classlevelstats`** table (`sObjectMgr->GetCreatureBaseStats`) between each creature's native `SpawnLevel`/expansion and target level/expansion (upward-only, preserving each creature's `unit_class`, `ModHealth`, and `DamageModifier`):
 - **Health (HP)**
 - **Mana**
@@ -54,7 +60,11 @@ Rather than approximating stat growth with exponential curves across expansions,
 
 *(Note: **Spell Resistances (`Resistance`)** use flat configured multipliers rather than class/level ratios, and **Gold** uses its own startup-built `BaseGold` median table described in Section 3.)*
 
-### 2. Quest XP & Max-Level Gold Scaling (`QuestXP.dbc`)
+</details>
+
+<details>
+<summary><strong>2. Quest XP & Max-Level Gold Scaling (<code>QuestXP.dbc</code>)</strong></summary>
+
 Bring legacy Vanilla and TBC quests in line with your character's progression using Blizzard's native **`QuestXP.dbc`** table (`GlobalScaling.QuestXP.*`, disabled by default):
 - **Native Difficulty Tiers Preserved:** Reads each quest's `RewardXPDifficulty` (`1`–`9`) from `QuestXP.dbc` at the player's current level, keeping normal, elite, and dungeon quests properly weighted relative to one another.
 - **No Gray-Quest Decay & Upward-Only:** Eliminates gray-quest XP penalties on lower-level quests while applying the server's `Rate.XP.Quest` once. Quests whose native level is already higher than the player's level remain untouched, and non-daily repeatable turn-ins (such as cloth turn-ins) are excluded to prevent exploits.
@@ -69,7 +79,11 @@ Bring legacy Vanilla and TBC quests in line with your character's progression us
 | `GlobalScaling.QuestXP.MaxLevelGoldMult` | `1.0` | Multiplier applied to the max-level XP-to-gold conversion (`1.0` = exact 6 copper/XP rate). |
 | `GlobalScaling.QuestXP.VisualLevel.Enable` | `1` | Patches `SMSG_QUEST_QUERY_RESPONSE` in memory so scaled quests display the player's level/color in the Quest Log. |
 
-### 3. Creature Loot Money Scaling (`BaseGold` Median Table)
+</details>
+
+<details>
+<summary><strong>3. Creature Loot Money Scaling (<code>BaseGold</code> Median Table)</strong></summary>
+
 Scale legacy corpse copper drops cleanly without arbitrary exponential formulas (`GlobalScaling.Gold.*`, enabled by default):
 - **Database-Driven `BaseGold[expansion][level]` Table:** At server startup (`OnStartup`), the module scans loaded normal (`rank == 0`) `creature_template` rows in RAM to build a median native copper drop table per expansion and level (with linear interpolation for sparse levels and a Level 5 floor to smooth starter-zone variance). Zero extra SQL queries are run.
 - **Money Drops Only:** Modifies **strictly** corpse money (`loot->gold`). Item drops, drop chances, reputation gains, kill XP, and pickpocketing are completely untouched, and creatures that natively drop `0` copper stay at `0`.
@@ -81,7 +95,11 @@ Scale legacy corpse copper drops cleanly without arbitrary exponential formulas 
 | `GlobalScaling.Gold.Enable` | `1` | Master toggle for `BaseGold` corpse money drop scaling (`loot->gold` only). |
 | `GlobalScaling.Gold.MaxRatio` | `20.0` | Upper safety cap on the intrinsic `BaseGold` ratio before applying `.Gold` rank/instance multipliers, preventing extreme outliers on starter mobs or legacy 40-man raid bosses. |
 
-### 4. Built-in C++ Combat & Cache Safeguards (Anti-One-Shot & Anti-Double-Dipping)
+</details>
+
+<details>
+<summary><strong>4. Built-in C++ Combat & Cache Safeguards (Anti-One-Shot & Anti-Double-Dipping)</strong></summary>
+
 - **Active Scaling Guard (`isActivelyScaled`):** Spell damage, periodic DoT ticks, and healing hooks verify that a creature is actively scaled before applying multipliers, preventing excluded, out-of-range, or unscaled creatures from receiving rank spell/DoT/heal multipliers.
 - **Clean Native Baseline Cache (`BuildCleanBaseStats`):** Validates live stats against `CreatureBaseStats` and maintains a clean per-entry native snapshot (`templateNativeStatsCache`) so respawns, phase/entry morphs, or reloads do not accidentally cache already-scaled stats.
 - **Core Level-Scaled Spells & Expansion-Jump Alignment (`0x00080000`):** Spells flagged with `SPELL_ATTR0_LEVEL_DAMAGE_CALCULATION` (`Attributes & 0x00080000u`, such as generic *Shadow Bolt*, *Fireball*, or *Armored Scorpid*'s *Poison*) already scale with creature level in AzerothCore using `CreatureBaseStats::BaseDamage[cInfo->expansion]`. To avoid level double-scaling while fixing under-scaled legacy spells whose immutable native expansion column stays unchanged in memory, the module applies only the expansion-jump ratio (`IntrinsicCoreSpellScale = BaseDamage[targetExp] / BaseDamage[nativeExp]`, clamped `1.0x–4.0x`) across direct damage, DoTs, and heals—aligning Vanilla and TBC generic spells with native WotLK Level 80 baselines while staying strictly `1.0x` whenever `targetExp == nativeExp` (e.g., Vanilla leveling `<= 60` or TBC `61–70`).
@@ -102,7 +120,10 @@ Scale legacy corpse copper drops cleanly without arbitrary exponential formulas 
 - **Master & Difficulty Entry Support:** Automatically checks both `creature->GetEntry()` (Master Wowhead ID) and `cInfo->Entry` (`difficulty_entry_1/2/3`) for `CustomCreatures`, `ExcludedCreatures`, `ForceBossCreatures`, `ForceCreatureRanks`, and `SizeOverride.Creatures`.
 - **Corpse & Loot Protection:** Strict `IsAlive() && !isDead()` checks across all events and periodic timers prevent dead creatures from being reset to 1 HP and breaking skinning or loot tables.
 
-### 5. Overworld, Per-Instance, Per-Difficulty & Per-Rank Granularity
+</details>
+
+<details>
+<summary><strong>5. Overworld, Per-Instance, Per-Difficulty & Per-Rank Granularity</strong></summary>
 
 Scaling multipliers are split between **Overworld** zones and **Instanced** content in `mod_global_scaling.conf.dist`, allowing independent tuning for every creature rank:
 
@@ -123,8 +144,12 @@ Every single dungeon and raid map ID in Vanilla, TBC, and WotLK is pre-configure
 - **`BossSkull`** (`rank == 3`) — Raid bosses & some Skull elite adds
 - **`Trigger`** (`rank == 5` / `IsTrigger`) — Environmental hazards, traps & invisible casters (only GMs can see them)
 - **Auto-Discovered Custom Instances:** Need to configure a custom map or extra difficulty? Add any `GlobalScaling.Instance.<mapId>.<difficulty>.Rank.*` block directly in `mod_global_scaling.conf`—it is picked up automatically on startup or `.reload config` with zero C++ changes.
-  
-### 6. Custom Overrides (Creatures, Spells, and Visual Model Size)
+
+</details>
+
+<details>
+<summary><strong>6. Custom Overrides (Creatures, Spells, and Visual Model Size)</strong></summary>
+
 Fine-tune specific encounters without recompiling:
 - **`GlobalScaling.CustomCreatures`:** Override Base Level, HP, Mana, Melee, Spell, Armor, Resistance, Gold, Heal, and DoT multipliers for specific NPC Entry IDs.
 - **Spell Overrides (`CustomDamageSpells`, `CustomHealingSpells`, `CustomShieldSpells`, `CustomMeleeSpells`):** Apply custom multipliers to specific Spell IDs (e.g., *Shield Slam* or specific boss abilities that don't scale).
@@ -135,8 +160,10 @@ Fine-tune specific encounters without recompiling:
   - **Automatic Friendly & Reputation NPC Protection (`SizeOverride.AffectFriendlyNPCs = 0`):** By default, friendly Alliance/Horde NPCs, Sanctuary/City citizens, Quest Givers, Vendors, Trainers, Guards, and Reputation-gated factions (e.g., *Timbermaw Hold*, *Sons of Hodir*, *The Oracles*, *Sporeggar*, *Aldor/Scryers*) keep their original `1.0x` visual size while still receiving full Level 80 combat stat scaling. Hostile monsters, including enemies killed for reputation, are resized normally.
   - **Combat & Aura-Safe Size Preservation:** Visual scale overrides are never forced during combat or while dynamic size/transform/shapeshift auras (`SPELL_AURA_MOD_SCALE`, `SPELL_AURA_TRANSFORM`, `SPELL_AURA_MOD_SHAPESHIFT`) are active, preventing size rubber-banding on phase-changing or buff-stealing bosses (such as *Halazzi* and *Hex Lord Malacrass*).
 
+</details>
 
-### 7. Custom Creature Rank Overrides & Dynamic Overworld Promotion
+<details>
+<summary><strong>7. Custom Creature Rank Overrides & Dynamic Overworld Promotion</strong></summary>
 
 Many Vanilla optional bosses and mini-bosses were originally flagged by Blizzard as standard Elites (`rank = 1`) rather than Dungeon Bosses in `creature_template`. Beyond fixing individual bosses, the module provides full rank override control and a live **Dynamic Overworld Promotion** system to turn any open world zone, enemy city, camp, cave, or high-density area into a makeshift dungeon or raid without modifying your SQL database.
 
@@ -157,7 +184,10 @@ Turn any Overworld area into a high-stakes dungeon or raid dynamically via confi
   - **Optional Capital City Raids (`AffectCityNPCs`)**: City and faction NPCs (guards, civilians, vendors, faction officers) are excluded by default (`0`), but can be enabled in the config or live via `.gscaling promote city on` to turn enemy towns and capitals into improvised raids.
 - **Synchronized Visual Scaling & Live Portrait Frames (`VisualRankUpdate.Enable = 1`):** Promoted creatures automatically inherit the matching `SizeOverride` visual scale for their new effective rank, and the server pushes modified `SMSG_CREATURE_QUERY_RESPONSE` packets to nearby players so gold Elite dragons, silver Rare dragons, and Boss skulls (`??`) update in-game with no client patches or SQL changes. *(Note: Re-targeting a creature may be needed if it was already selected during a live command; because WotLK 3.3.5a caches rank per `Entry ID`, nearby creatures sharing the same Entry temporarily share the frame until reverted.)*
 
-### 8. Dynamic Level Tracking (`FollowPlayer` & `FollowInstanceLeader`)
+</details>
+
+<details>
+<summary><strong>8. Dynamic Level Tracking (<code>FollowPlayer</code>, <code>FollowInstanceLeader</code> & Upward-Only Policy)</strong></summary>
 
 By default, `mod-global-scaling` scales enemies to fixed target levels (`GlobalScaling.BaseLevel`, `Dungeon.BaseLevel`, and `Raid.BaseLevel`). If you want enemies to dynamically match your level as you progress, the module provides **two complementary tracking modes** designed to stay safe on solo and Playerbot servers:
 
@@ -219,9 +249,14 @@ By design, `mod-global-scaling` **never downgrades a creature's level below its 
 >
 > Anyone using this codebase as a foundation to add downleveling should keep all of these limitations, server-side trade-offs, and potential impacts on upscaling stability in mind.
 
+</details>
+
 ---
 
 ## ⚠️ Important Notes & Player Precautions
+
+<details>
+<summary><strong>Click to view client tips, WDB cache, upgrade economy & combat notes</strong></summary>
 
 - **Enable "Low Level Quests" Tracking in the Game Client:** When `GlobalScaling.QuestXP.Enable = 1`, the module updates quest levels and colors inside the Quest Log and Quest Details window (`SMSG_QUEST_QUERY_RESPONSE`), but overhead `!` markers on NPCs are controlled separately (`SMSG_QUESTGIVER_STATUS`). Players should enable **Low Level Quests** on their minimap tracking menu so scaled legacy quests stay visible while exploring.
 - **Client WDB Cache for Quest Levels:** WoW 3.3.5a caches quest query responses locally in your client's `Cache/WDB` folder. Active quests in your Quest Log refresh automatically on level-up; if you toggle `QuestXP.VisualLevel.Enable` on an existing character and still see old levels on previously viewed quests, relogging or clearing your client `Cache` folder refreshes them.
@@ -231,9 +266,14 @@ By design, `mod-global-scaling` **never downgrades a creature's level below its 
 - **Live Portrait Frame Refresh:** When `VisualRankUpdate.Enable = 1`, portrait borders (gold/silver dragons and boss skulls) update via server packets. If a creature was already targeted when running a live GM command (`.gscaling setrank`, `.gscaling promote`, `.gscaling toggle`), deselect and re-target it to refresh its unit frame.
 - **Target Dummies (`.die` / `.resp`):** If your target dummies don't revert their stats—especially Grandmaster and Heroic dummies—use `.die` followed by `.resp` to force a clean reload, as they can't be killed normally.
 
+</details>
+
 ---
 
 ## 🛠️ In-Game Commands (`.gscaling`)
+
+<details>
+<summary><strong>Click to view all <code>.gscaling</code> commands & quick usage examples</strong></summary>
 
 All module commands are grouped under `.gscaling`:
 
@@ -274,6 +314,8 @@ All module commands are grouped under `.gscaling`:
 
 > **Note on Live Config Reloads:** Running `.reload config` reloads all settings from `mod_global_scaling.conf`; follow it with `.gscaling update` to refresh already-spawned nearby creatures right away.
 
+</details>
+
 ---
 
 ## 🖼️ Showcase
@@ -311,13 +353,14 @@ All module commands are grouped under `.gscaling`:
 <img width="4096" height="2160" alt="Sans titreaaA" src="https://github.com/user-attachments/assets/0246788e-6d81-46af-b097-567ee0b3c8cf" />
 <img width="4096" height="2160" alt="Sans titreaa" src="https://github.com/user-attachments/assets/b9133bc2-6ca6-4de9-805d-1ab0c2431746" />
 <img width="4096" height="2160" alt="Sans titrea" src="https://github.com/user-attachments/assets/d38b7734-d36f-41d5-8f79-d984c6c3fdab" />
-<img width="4096" height="2013" alt="titreaaAAAAAAAAAAAAAAAAAA" src="https://github.com/user-attachments/assets/da6c2c48-c09a-4b78-a587-ac9f931f376c" />
+<img width="4096" height="2013" alt="titreaaAAAAAAAAAAAAAAAAAA" src="https://github.com/user-attachments/assets/da6c2c48-c09a-4b78-a587-ac9f31f376c3" />
 <img width="4096" height="2008" alt="titreaaAAAAAAAAAAAAAAAA" src="https://github.com/user-attachments/assets/f4d62575-e1f8-4046-8399-dcf9665b21d9" />
 <img width="4096" height="2016" alt="titreaaAAAAAAAAAAAAAAA" src="https://github.com/user-attachments/assets/f927728d-ee78-4b98-9971-dd2c29b03900" />
 <img width="4096" height="2013" alt="titreaaAAAAAAAAAAAAAA" src="https://github.com/user-attachments/assets/8eab8b2f-6323-4ee9-8f62-9e928ef8e60d" />
 <img width="4096" height="2005" alt="titreaaAAAAAAAAAAAAA" src="https://github.com/user-attachments/assets/32af5169-7204-4104-aa49-9fdfd8ecc519" />
 <img width="4096" height="2016" alt="titreaaAAAAAAAAAAAA" src="https://github.com/user-attachments/assets/71a9fcae-0792-43f4-9dad-b4a0713dae97" />
 <img width="4096" height="2009" alt="titreaaAAAAAAAAAAa" src="https://github.com/user-attachments/assets/a64d9a60-13ce-4ab5-96cb-85a88195f3e3" />
+
 </details>
 
 ---
@@ -339,12 +382,13 @@ All module commands are grouped under `.gscaling`:
 - **From `v2.0.0`:** Copy the new `GlobalScaling.QuestXP.*` and `GlobalScaling.Gold.*` blocks into your active `mod_global_scaling.conf`, and bring Overworld/Instance `.Gold` multipliers in line with `mod_global_scaling.conf.dist` (`1.0`–`2.0` defaults).
 - **From `v2.1.0` / `v2.1.1` / `v2.1.2`:** Pull the latest C++ source, recompile, and optionally add `GlobalScaling.AffectBattlegroundsAndArena = 0` and `GlobalScaling.Overworld.DynamicRank.AffectBattlegroundsAndArena = 0` to your active `mod_global_scaling.conf` to avoid startup missing-property warnings (both default to `0` if omitted).
 
-
 ---
 
 ## ❓ Troubleshooting & FAQ
 
-### Why don't all Level 80 non-elite enemies have the standard ~12,600 HP?
+<details>
+<summary><strong>Why don't all Level 80 non-elite enemies have the standard ~12,600 HP?</strong></summary>
+
 Because `mod-global-scaling` scales directly from AzerothCore's `creature_classlevelstats` table while preserving Blizzard's native creature templates, non-elite health at Level 80 varies intentionally for two main reasons:
 - **Creature Class (`unit_class`):** Standard melee-class non-elite mobs typically sit around **~12,600 HP** at Level 80, whereas **Mage-class** enemies natively have a smaller health pool—generally around **~10,100 HP**—to balance their mana pool and spellcasting.
 - **Native Archetype Bonuses (`HealthModifier`):** Certain creature types, such as Vanilla bears and other naturally tougher archetypes, carry a specific health bonus in Blizzard's database that the module preserves on top of the baseline (even after normalizing Vanilla's Lv 20–60 drift).
@@ -355,20 +399,39 @@ If you still want to fine-tune a specific NPC's health without affecting global 
 GlobalScaling.CustomCreatures = "MOB_ENTRY 80 1.2 1.0 1.0 1.0 1.0 1.0 1.0 1.0 1.0"
 ```
 
-### Enemy-Summoned Pets & Minions (High Ability Damage)
+</details>
+
+<details>
+<summary><strong>Enemy-Summoned Pets & Minions (High Ability Damage)</strong></summary>
+
 - **The Issue:** A tiny handful of low-level NPCs summon true "pet" units (such as the Westfall Murloc's summoned *Crawler* pet) whose special abilities are hardcoded in the DBC to scale off **Attack Power (AP)** or **Spell Power (SP)**. Because non-player creatures in WoW do not natively build SP/AP gear stats and native AP is preserved to prevent poison/ability double-dipping, their pet-specific spells may hit for rather high values even though their health and white melee hits scale properly. *(Note: This only affects true pet-type summons, not standard boss adds).*
 - **The Fix:** Tune the pet's `Spell` or `Damage` multiplier directly in `GlobalScaling.CustomCreatures` (or target its specific ability via `GlobalScaling.CustomDamageSpells`).
 
-### Console Warning: `Missing property GlobalScaling... in config file`
+</details>
+
+<details>
+<summary><strong>Console Warning: <code>Missing property GlobalScaling... in config file</code></strong></summary>
+
 Make sure you replaced or updated your active **`configs/modules/mod_global_scaling.conf`** file inside your build directory (not just `mod_global_scaling.conf.dist` in the source folder) with all current keys (`GlobalScaling.AffectBattlegroundsAndArena`, `GlobalScaling.QuestXP.*`, `GlobalScaling.Gold.*`, `GlobalScaling.FollowInstanceLeader.*`, `GlobalScaling.ForceBossCreatures`, `GlobalScaling.SizeOverride.AffectFriendlyNPCs`, etc.).
 
-### How do I check which multipliers a mob is using in-game?
+</details>
+
+<details>
+<summary><strong>How do I check which multipliers a mob is using in-game?</strong></summary>
+
 Select the creature and type `.gscaling status`. It displays its Master Entry (`creature->GetEntry()`) and Difficulty Entry (`cInfo->Entry`), its active environment (`Overworld`, `Dungeon`, `Raid`, `Battleground/Arena`, or `[CUSTOM MOB]`), its config multipliers, its intrinsic `CreatureBaseStats` scaling ratios, its effective loot gold multiplier, and its final live stats.
 
-### How do I reload changes made to `mod_global_scaling.conf` without restarting the server?
+</details>
+
+<details>
+<summary><strong>How do I reload changes made to <code>mod_global_scaling.conf</code> without restarting the server?</strong></summary>
+
 Run `.reload config` followed by `.gscaling update` in-game to immediately apply your new multipliers and visual sizes to all nearby creatures.
 
-### Why do certain bosses (e.g., Noxxion, Lord Incendius, Pandemonius) deal massive melee auto-attack damage?
+</details>
+
+<details>
+<summary><strong>Why do certain bosses (e.g., Noxxion, Lord Incendius, Pandemonius) deal massive melee auto-attack damage?</strong></summary>
 
 **Symptom:**
 Specific bosses deal 2.5x to 3x more melee damage than other bosses in the same instance, even though they share the exact same map `Damage` multiplier.
@@ -386,8 +449,11 @@ In AzerothCore (`creature_template.dmgschool != 0`), a few elemental bosses deal
 # Note: CustomCreatures bypasses ElementalMeleeMult and multiplies on top of CreatureBaseStats.
 # Example (Noxxion 13282, Lord Incendius 9017, Baron Geddon 12056, Pandemonius N/H 18341/20604):
 GlobalScaling.CustomCreatures = "13282 83 1.5 1.0 0.55 1.0 1.0 1.0 1.0 1.0 1.0,9017 83 1.5 1.0 0.55 1.0 1.0 1.0 1.0 1.0 1.0,12056 83 3.5 1.0 0.60 1.0 1.0 1.0 1.0 1.0 1.0,18341 83 1.5 1.0 0.50 1.0 1.0 1.0 1.0 1.0 1.0,20604 83 1.5 1.0 0.50 1.0 1.0 1.0 1.0 1.0 1.0"
-
 ```
+
+</details>
+
+---
 
 ### Disclaimer: How much of this module was AI made?
 I'm not gonna beat around the bush—98–99% was AI-made. I mostly did corrections, added features here and there, prompted my numerous ideas, and spent weeks testing every aspect of the game I came across before putting it online. A friend IRL enjoys this mod, so I decided to share it, knowing many won't accept something this AI-made.
