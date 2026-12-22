@@ -114,7 +114,7 @@ Scale legacy corpse copper drops cleanly without arbitrary exponential formulas 
 - **Invisible Trigger & Boss Hazard Protection:** Traps, poison clouds, invisible caster triggers (`Rank.Trigger`), and untargetable/non-attackable boss hazards (such as *Zul'jin*'s *Feather Vortex*) scale their spell/DoT damage without having their level or visual model size altered, and automatically inherit their summoner's or instance map's native level/expansion baseline (`ResolveEffectiveNativeBaseline`) so placeholder low levels or mis-flagged `exp = 0` entries cannot trigger extreme spell spikes.
 - **Native Level Preservation:** Creatures whose native spawn level is already higher than the calculated target level are not down-scaled, preserving their native `WeaponSkill` (`Level * 5`) against tanks.
 - **Dynamic Combat, Respawn & Scripted Boss Tracking:** Per-creature periodic checks, combat hooks, and a lightweight player-side scaling watchdog (`player->m_Events`) ensure that tank debuffs on pull (e.g., *Demoralizing Shout*, *Thunder Clap*), phase shifts, temporary lower max-health combat phases (such as *Halazzi*'s split phase), respawns, or scripted boss `Reset()` / `KillAllEvents(false)` routines do not revert a creature's stats or strip scaling before or during combat.
-- **Enemy Pet & Summon Scaling:** Summoned enemy pets (such as Murloc *Crawlers*) scale cleanly via `CreatureBaseStats` using their spawned level so their health, melee hits, and abilities remain balanced.
+- **Enemy Pet & Summon Scaling:** Summoned enemy pets scale cleanly via `CreatureBaseStats` using their spawned level for health and melee hits *(see **Troubleshooting & FAQ** below for the rare low-level pets with AP/SP-scaled abilities)*.
 - **Reflected Spell Protection:** Automatically detects and ignores high-rank player spells reflected back by low-level creatures (e.g., *Obsidian Sentinel* or *Thorns*/*Fire Shield* effects) when `spellInfo->SpellLevel >= 71` on lower-level native mobs or when `SPELL_AURA_REFLECT_SPELLS` is active.
 - **Mana Burn & Power Drain Protection:** Direct and periodic mana burn/drain effects (`SPELL_EFFECT_POWER_BURN`, `SPELL_EFFECT_POWER_DRAIN`, `SPELL_AURA_PERIODIC_MANA_LEECH`) are excluded from spell damage multipliers unless manually overridden in `CustomDamageSpells`. This preserves their native tooltip behavior (e.g., `0.5` damage per point of mana drained) and prevents double-dipping against Level 80 player mana pools.
 - **Master & Difficulty Entry Support:** Automatically checks both `creature->GetEntry()` (Master Wowhead ID) and `cInfo->Entry` (`difficulty_entry_1/2/3`) for `CustomCreatures`, `ExcludedCreatures`, `ForceBossCreatures`, `ForceCreatureRanks`, and `SizeOverride.Creatures`.
@@ -233,21 +233,13 @@ By default, `mod-global-scaling` scales enemies to fixed target levels (`GlobalS
 
 #### 8.3 Upward-Only Level Scaling & Clean Revert Safeguard (No Level Downgrading)
 
-By design, `mod-global-scaling` **never downgrades a creature's level below its native `SpawnLevel`**—level scaling is strictly upward-only (or cleanly reverted to cached native stats when disabled). However, **reducing stats below their native values using multipliers below `1.0` is fully supported**.
+By design, `mod-global-scaling` **never downgrades a creature's level below its native `SpawnLevel`**—level scaling is strictly upward-only (or cleanly reverted to cached native stats when disabled). However, **reducing stats below their native values using multipliers below `1.0` is fully supported**:
 
 - **Higher-level zones stay dangerous:** If your tracked character is Level 25 and enters a Level 50 zone, those enemies remain Level 50 rather than scaling down to 25.
 - **Re-scaling downward between two scaled levels works safely:** If a native Level 10 mob was previously scaled to Level 80 and you switch to `.gscaling follow me` on a Level 25 character, it cleanly recalculates from its cached native Level 10 baseline up to Level 25 (never below Level 10).
 - **Stats can still be lowered below native values (multipliers `< 1.0`):** While a creature's *level* will never drop below its native `SpawnLevel`, you can still tune its *stats* (HP, melee/spell damage, DoTs, heals, armor, etc.) below their native baseline at any time by setting configuration multipliers below `1.0` (e.g., `0.5` for 50% HP or damage on native Level 80 content).
 
-> **Why downleveling is intentionally excluded**
-> While downleveling is not strictly impossible to implement, `mod-global-scaling` keeps level scaling strictly upward-only by design for four reasons:
->
-> * **3.3.5a progression remains upward-gated:** Quest acceptance minimums, instance entry requirements, and loot `RequiredLevel` thresholds do not scale down, leaving downleveled high-level zones without a functional questing or gearing loop.
-> * **Breaks the plug-and-play philosophy:** Properly addressing those progression gates and hardcoded encounter limits would require direct server-side or database modifications, contradicting this module's core goal of remaining non-destructive and plug-and-play.
-> * **Asymmetric encounter mechanics:** Flat DBC spell `BasePoints`, hardcoded C++ `CastCustomSpell` damage and shields, aggro radius, and scripted vehicle/siege encounters are tuned for their native tier and behave erratically when forced downward.
-> * **Protecting upscaling quality:** Even with dedicated safeguards in place, supporting bidirectional level scaling requires dual-direction heuristics (re-caching, stat-revert checks, and temporary combat HP handling) that inevitably add complexity and impact the quality and reliability of the upward-scaling engine—risking interference with weakened phases or scripted stat changes on upscaled encounters.
->
-> Anyone using this codebase as a foundation to add downleveling should keep all of these limitations, server-side trade-offs, and potential impacts on upscaling stability in mind.
+*(See **Design Scope & Excluded Features** below for the full technical rationale behind excluding downleveling.)*
 
 </details>
 
@@ -256,13 +248,12 @@ By design, `mod-global-scaling` **never downgrades a creature's level below its 
 ## ⚠️ Important Notes & Player Precautions
 
 <details>
-<summary><strong>Click to view client tips, WDB cache, upgrade economy & combat notes</strong></summary>
+<summary><strong>Click to view client tips, WDB cache & combat notes</strong></summary>
 
 - **Enable "Low Level Quests" Tracking in the Game Client:** When `GlobalScaling.QuestXP.Enable = 1`, the module updates quest levels and colors inside the Quest Log and Quest Details window (`SMSG_QUEST_QUERY_RESPONSE`), but overhead `!` markers on NPCs are controlled separately (`SMSG_QUESTGIVER_STATUS`). Players should enable **Low Level Quests** on their minimap tracking menu so scaled legacy quests stay visible while exploring.
 - **Client WDB Cache for Quest Levels:** WoW 3.3.5a caches quest query responses locally in your client's `Cache/WDB` folder. Active quests in your Quest Log refresh automatically on level-up; if you toggle `QuestXP.VisualLevel.Enable` on an existing character and still see old levels on previously viewed quests, relogging or clearing your client `Cache` folder refreshes them.
 - **Max-Level Quest Gold Display:** At Level 80 (`QuestXP.AffectMaxLevel = 1`), the NPC quest turn-in window still displays the quest's native Blizzard gold reward, while the scaled bonus difference is automatically granted on completion with a chat summary line (`Global Scaling: +Xg Ys Zc scaled max-level quest bonus.`).
 - **Corpse Loot Money & Grid Unloads:** Slain creatures keep the exact `BaseGold` multiplier cached at the level they were killed, even if you level up before looting. Only if you travel far enough away for the server to unload the map grid before returning will the corpse safely fall back to its native copper drop.
-- **Economy Check When Upgrading Old `.conf` Files:** Because `v2.1.0` automatically scales legacy corpse money via the `BaseGold` table, keeping old `v1.x` Overworld/Instance `.Gold` multipliers (`5.0`–`15.0`) will over-inflate drops. Use a fresh `mod_global_scaling.conf.dist` and check column 9 (`Gold`) in any personal `GlobalScaling.CustomCreatures` entries.
 - **Live Portrait Frame Refresh:** When `VisualRankUpdate.Enable = 1`, portrait borders (gold/silver dragons and boss skulls) update via server packets. If a creature was already targeted when running a live GM command (`.gscaling setrank`, `.gscaling promote`, `.gscaling toggle`), deselect and re-target it to refresh its unit frame.
 - **Target Dummies (`.die` / `.resp`):** If your target dummies don't revert their stats—especially Grandmaster and Heroic dummies—use `.die` followed by `.resp` to force a clean reload, as they can't be killed normally.
 
@@ -378,7 +369,7 @@ All module commands are grouped under `.gscaling`:
 4. Start `worldserver` and customize `mod_global_scaling.conf` to fit your server's balance preferences.
 
 ### Upgrading from `v1.x`, `v2.0.0`, or `v2.1.x` to `v2.1.3`
-- **From `v1.x`:** Replace your active `configs/modules/mod_global_scaling.conf` with a fresh copy of `mod_global_scaling.conf.dist` (legacy `MinNativeLevel`, `CatchUp.*`, and `Exponent.*.{HP|Mana|Damage|Armor}` keys were removed, and `.Gold` multipliers were recalibrated for the `BaseGold` table), then re-apply any custom overrides.
+- **From `v1.x`:** Replace your active `configs/modules/mod_global_scaling.conf` with a fresh copy of `mod_global_scaling.conf.dist` (legacy `MinNativeLevel`, `CatchUp.*`, and `Exponent.*.{HP|Mana|Damage|Armor}` keys were removed, and old `5.0`–`15.0` `.Gold` multipliers will over-inflate drops now that `BaseGold` scales corpse money automatically). Re-apply any custom overrides and check column 9 (`Gold`) in personal `GlobalScaling.CustomCreatures` entries.
 - **From `v2.0.0`:** Copy the new `GlobalScaling.QuestXP.*` and `GlobalScaling.Gold.*` blocks into your active `mod_global_scaling.conf`, and bring Overworld/Instance `.Gold` multipliers in line with `mod_global_scaling.conf.dist` (`1.0`–`2.0` defaults).
 - **From `v2.1.0` / `v2.1.1` / `v2.1.2`:** Pull the latest C++ source, recompile, and optionally add `GlobalScaling.AffectBattlegroundsAndArena = 0` and `GlobalScaling.Overworld.DynamicRank.AffectBattlegroundsAndArena = 0` to your active `mod_global_scaling.conf` to avoid startup missing-property warnings (both default to `0` if omitted).
 
@@ -450,6 +441,34 @@ In AzerothCore (`creature_template.dmgschool != 0`), a few elemental bosses deal
 # Example (Noxxion 13282, Lord Incendius 9017, Baron Geddon 12056, Pandemonius N/H 18341/20604):
 GlobalScaling.CustomCreatures = "13282 83 1.5 1.0 0.55 1.0 1.0 1.0 1.0 1.0 1.0,9017 83 1.5 1.0 0.55 1.0 1.0 1.0 1.0 1.0 1.0,12056 83 3.5 1.0 0.60 1.0 1.0 1.0 1.0 1.0 1.0,18341 83 1.5 1.0 0.50 1.0 1.0 1.0 1.0 1.0 1.0,20604 83 1.5 1.0 0.50 1.0 1.0 1.0 1.0 1.0 1.0"
 ```
+
+</details>
+
+---
+
+## 🧭 Design Scope & Excluded Features
+
+<details>
+<summary><strong>Click to view features intentionally kept out of scope (Item Scaling, Per-Player Overworld Scaling, Downleveling)</strong></summary>
+
+To keep `mod-global-scaling` strictly **in-memory, plug-and-play, and zero-database**, the following commonly requested features are intentionally excluded from this module:
+
+### 1. Dynamic Legacy Item Scaling (Vanilla / TBC Gear)
+- **Why it is excluded:** In WoW 3.3.5a, item definitions are driven by `item_template` in the SQL database and cached locally by the client (`WDB` cache). Scaling legacy gear cleanly without tooltip desyncs requires permanent database modifications, custom client patches (MPQ), or invasive core-level overrides—breaking the module's non-intrusive philosophy.
+- **Direction:** Equipment progression is a separate system from creature, quest, and money scaling; if ever revisited, it belongs in a dedicated companion module rather than inside `mod-global-scaling`.
+
+### 2. Retail-Style Per-Player Overworld Scaling (Different Levels per Observer)
+- **Why it is excluded:** In AzerothCore 3.3.5a, a creature's level, health pool, armor, and combat stats exist as a single shared server-side entity. Making the same Overworld mob appear and fight at different levels for different players simultaneously requires per-observer packet spoofing, percentage-based combat rewrites, and deep core hooks across threat, healing, AoE, and group play.
+- **Current alternative:** Use **`FollowPlayer` (`OnlyAroundPlayer = 1`)** for solo/named-player Overworld tracking (keeping distant Playerbots safe) and **`FollowInstanceLeader`** for isolated per-group scaling inside Dungeons and Raids (where each group runs on its own `InstanceId`).
+
+### 3. Creature Downleveling (Scaling Below Native `SpawnLevel`)
+- **Why it is excluded:**
+  - **3.3.5a progression remains upward-gated:** Quest acceptance minimums, instance entry requirements, and loot `RequiredLevel` thresholds do not scale down, leaving downleveled high-level zones without a functional questing or gearing loop.
+  - **Breaks plug-and-play:** Bypassing those progression gates and hardcoded encounter rules requires direct server core or database changes.
+  - **Asymmetric encounter mechanics:** Flat DBC spell `BasePoints`, hardcoded C++ `CastCustomSpell` values, aggro radius, and scripted vehicle/siege encounters behave erratically when forced downward.
+  - **Protects upscaling quality:** Bidirectional level scaling requires dual-direction caching, stat-revert checks, and temporary combat HP heuristics that add complexity and risk degrading the stability of the core upward-scaling engine—risking interference with weakened phases or scripted stat changes on upscaled encounters.
+- **Current alternative:** While creature **levels** stay strictly upward-only, **stat multipliers below `1.0`** are fully supported in `mod_global_scaling.conf` to reduce encounter difficulty without downgrading levels.
+- *Anyone using this codebase as a foundation to add downleveling should keep all of these limitations, server-side trade-offs, and potential impacts on upscaling stability in mind.*
 
 </details>
 
