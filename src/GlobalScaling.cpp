@@ -386,6 +386,7 @@ namespace GlobalScaleConfig
         uint32 VisualRank;
         uint32 VisualTypeFlags;
         bool VisualRankOverridden;
+		bool WasLockedOnScale;
     };
 
     struct CreatureScaleContext
@@ -455,6 +456,7 @@ namespace GlobalScaleConfig
                 clean.VisualRank = queryTemplate->rank;
                 clean.VisualTypeFlags = queryTemplate->type_flags;
                 clean.VisualRankOverridden = false;
+				clean.WasLockedOnScale = false;
                 return clean;
             }
         }
@@ -560,11 +562,12 @@ namespace GlobalScaleConfig
         baseStats.CachedDoTMult = 1.0f;
         baseStats.CachedHealMult = 1.0f;
         baseStats.EffectiveGoldMult = 1.0f;
-        baseStats.LootGoldScaled = false;
+			baseStats.LootGoldScaled = false;
 
-        baseStats.VisualRank = queryTemplate->rank;
-        baseStats.VisualTypeFlags = queryTemplate->type_flags;
-        baseStats.VisualRankOverridden = false;
+			baseStats.VisualRank = queryTemplate->rank;
+			baseStats.VisualTypeFlags = queryTemplate->type_flags;
+			baseStats.VisualRankOverridden = false;
+			baseStats.WasLockedOnScale = false;
 
         if (!isDirty && templateNativeStatsCache.find(cInfo->Entry) == templateNativeStatsCache.end())
         {
@@ -1669,7 +1672,7 @@ namespace GlobalScaleConfig
         if (!creature || !cInfo)
             return false;
 
-        if (cInfo->npcflag != 0 || creature->GetUInt32Value(UNIT_NPC_FLAGS) != 0)
+        if (creature->GetUInt32Value(UNIT_NPC_FLAGS) != 0)
             return true;
 
         if (creature->IsCivilian() || creature->IsGuard() || ((cInfo->flags_extra & 0x00008002) != 0))
@@ -1701,7 +1704,7 @@ namespace GlobalScaleConfig
         if (creature->IsTrigger() || ((cInfo->flags_extra & 0x00000080) != 0))
             return true;
 
-        uint32 unitFlags = creature->GetUInt32Value(UNIT_FIELD_FLAGS) | cInfo->unit_flags;
+        uint32 unitFlags = creature->GetUInt32Value(UNIT_FIELD_FLAGS); 
         if ((unitFlags & (UNIT_FLAG_NOT_SELECTABLE | UNIT_FLAG_NON_ATTACKABLE)) != 0)
             return true;
 
@@ -2298,6 +2301,7 @@ namespace GlobalScaleConfig
                         itBase->second.VisualRank = queryTemplate->rank;
                         itBase->second.VisualTypeFlags = queryTemplate->type_flags;
                         itBase->second.VisualRankOverridden = false;
+						itBase->second.WasLockedOnScale = false;
                     }
                 }
 
@@ -2414,6 +2418,8 @@ namespace GlobalScaleConfig
         baseStats.CachedHealMult = ctx.Mults.Heal;
         baseStats.EffectiveGoldMult = effectiveGoldMult;
         baseStats.LootGoldScaled = false;
+		bool isCurrentlyLocked = ((creature->GetUInt32Value(UNIT_FIELD_FLAGS) & (UNIT_FLAG_NON_ATTACKABLE | UNIT_FLAG_NOT_SELECTABLE)) != 0); 
+        baseStats.WasLockedOnScale = isCurrentlyLocked;
 
         if (!isTrigger && creature->GetLevel() != static_cast<uint8>(targetLevel))
             creature->SetLevel(static_cast<uint8>(targetLevel));
@@ -2583,7 +2589,7 @@ namespace GlobalScaleConfig
                 baseStats.VisualRank = targetVisualRank;
                 baseStats.VisualTypeFlags = targetTypeFlags;
                 baseStats.VisualRankOverridden = hasVisualOverride;
-                shouldSyncVisual = true;
+                shouldSyncVisual = !isCurrentlyLocked || hasVisualOverride;
             }
         }
 
@@ -2676,6 +2682,7 @@ namespace GlobalScaleConfig
                     bool statsReverted = false;
                     bool revisionChanged = false;
                     bool visualOverridden = false;
+					bool cachedWasLockedOnScale = false;
                     bool hasCustomBaseLevel = false;
                     uint32 cachedAppliedBaseLevel = 0;
                     uint32 cachedVisualRank = 0;
@@ -2700,6 +2707,7 @@ namespace GlobalScaleConfig
                                 CachedBaseStats const& baseStats = itBase->second;
 
                                 visualOverridden = baseStats.VisualRankOverridden;
+                                cachedWasLockedOnScale = baseStats.WasLockedOnScale;
                                 cachedVisualRank = baseStats.VisualRank;
                                 cachedVisualFlags = baseStats.VisualTypeFlags;
                                 cachedAppliedBaseLevel = baseStats.AppliedBaseLevel;
@@ -2779,8 +2787,11 @@ namespace GlobalScaleConfig
                         }
                     }
 
-                    if ((isEnabled && (!isScaled || revisionChanged || leftFollowRadius || instanceLeaderChanged)) || (!isEnabled && isScaled)) {
-                        ApplyScalingToCreature(creature, false);
+                    bool isCurrentlyLocked = ((creature->GetUInt32Value(UNIT_FIELD_FLAGS) & (UNIT_FLAG_NON_ATTACKABLE | UNIT_FLAG_NOT_SELECTABLE)) != 0); 
+                    bool unlockedSinceScale = (isEnabled && isScaled && cachedWasLockedOnScale && !isCurrentlyLocked); 
+
+                    if ((isEnabled && (!isScaled || revisionChanged || leftFollowRadius || instanceLeaderChanged || unlockedSinceScale)) || (!isEnabled && isScaled)) { 
+                        ApplyScalingToCreature(creature, false, unlockedSinceScale); 
                     } else if (isEnabled && isScaled) {
                         if (visualEnabled && visualOverridden) {
                             SyncVisualRankToNearbyPlayers(creature, cachedVisualRank, cachedVisualFlags, false);
