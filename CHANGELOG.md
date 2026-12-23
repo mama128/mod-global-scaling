@@ -4,7 +4,19 @@ All notable changes to **`mod-global-scaling`** are documented in this file.
 
 ---
 
+## [2.1.4] - 2026-12-23
+
+### Fixed
+- **Player-Reflected Enemy Spells & DoTs (`ModifySpellDamageTaken`, `ModifyPeriodicDamageAurasTick`):** Scaled enemy spells and periodic effects reflected back by players (e.g., Protection Warrior `Spell Reflection` / `Improved Spell Reflection`) so they match the creature's scaled spell output instead of dealing unscaled native damage. Handles both AzerothCore reflection paths (`attacker == target` creature self-hits and player-attributed reflected spells) while keeping existing enemy-reflect safeguards fully intact.
+- **Native Scale Resolution & Combat `SizeOverride` Stability (`BuildCleanBaseStats`, `ApplyScalingToCreature`, `SchedulePeriodicCheck`):** Added `ResolveSafeNativeScale` (reading `CreatureModel::DisplayScale` with safe fallback) to prevent spawns with temporary shrink animations from poisoning `OriginalScale` and `templateNativeStatsCache`. Added `ComputeEffectiveTargetScale` so `SizeOverride` stays maintained in combat and composes `SPELL_AURA_MOD_SCALE` modifiers cleanly on top of overridden sizes, while respecting `SPELL_AURA_TRANSFORM`, `SPELL_AURA_MOD_SHAPESHIFT`, evade states, and hidden script display IDs (`11686`).
+
+### Improved
+- **Zero-Lock Player Spell Fast Path (`HasPotentialReflectContext`, `IsReflectableMagicSpell`, `IsConfirmedPlayerReflectedSpell`):** Regular player and playerbot casts now exit before acquiring `ConfigRWLock` or `CacheMutex`, while strict filtering ensures learned player spells, equipped item effects, enchant/trinket procs, and same-class family procs are never scaled.
+
+---
+
 ## [2.1.3] - 2026-12-17
+
 
 ### Added
 - `GlobalScaling.AffectBattlegroundsAndArena` (default `0`) to optionally enable or keep scaling disabled inside Battlegrounds and Arenas.
@@ -24,8 +36,6 @@ All notable changes to **`mod-global-scaling`** are documented in this file.
 - Added overflow-safe clamping (`SafeScaleInt32` / `SafeScaleUInt32`) in spell damage, periodic damage, and heal hooks.
 - Unified Dungeon / Raid / Battleground environment checks via a single `GetMapEnv` helper.
 - Prevented max-level quests from visually scaling in `SMSG_QUEST_QUERY_RESPONSE` when `GlobalScaling.QuestXP.AffectMaxLevel = 0`.
-
-### Fixed
 - **Temporary In-Combat MaxHealth Pool Scaling (e.g., Halazzi Split Phases):** Added `TempScaledMaxHealth` tracking in `CachedBaseStats` and a generic guard in `SchedulePeriodicCheck` so creatures whose scripts temporarily lower `MaxHealth` below `OriginalMaxHealth` during combat (without active max-HP auras) are scaled proportionally using `ScaledMaxHealth / OriginalMaxHealth` while preserving damage already taken and resetting cleanly on merge, revert, or out-of-combat ticks.
 
 ---
