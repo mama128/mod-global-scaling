@@ -37,6 +37,9 @@
 #include <cstring>
 #include "LootMgr.h"
 #include "TemporarySummon.h"
+#include "Item.h"
+#include "SpellAuraEffects.h"
+#include "SpellHistory.h"
 
 using namespace Acore::ChatCommands;
 
@@ -410,6 +413,59 @@ namespace GlobalScaleConfig
     // Clean per-entry native stat reference (protected by CacheMutex)
     std::unordered_map<uint32, CachedBaseStats> templateNativeStatsCache;
 
+	float ResolveSafeNativeScale(Creature const* creature, CreatureTemplate const* cInfo)
+    {
+        if (cInfo)
+        {
+            uint32 nativeDisplayId = creature ? creature->GetNativeDisplayId() : 0u;
+            float firstValidScale = 0.0f;
+            for (uint32 idx = 0; idx < 4; ++idx)
+            {
+                if (CreatureModel const* model = cInfo->GetModelByIdx(idx))
+                {
+                    if (model->CreatureDisplayID == nativeDisplayId && model->DisplayScale > 0.05f)
+                        return model->DisplayScale;
+                    if (firstValidScale <= 0.0f && model->DisplayScale > 0.05f)
+                        firstValidScale = model->DisplayScale;
+                }
+            }
+            if (firstValidScale > 0.05f)
+                return firstValidScale;
+        }
+
+        if (creature)
+        {
+            float liveScale = creature->GetFloatValue(OBJECT_FIELD_SCALE_X);
+            if (liveScale > 0.05f)
+                return liveScale;
+        }
+
+        return 1.0f;
+    }
+
+    float ComputeEffectiveTargetScale(Creature const* creature, float baseScaledScale)
+    {
+        if (!creature || baseScaledScale <= 0.05f)
+            return baseScaledScale;
+
+        float targetScale = baseScaledScale;
+        if (creature->HasAuraType(SPELL_AURA_MOD_SCALE))
+        {
+            auto const& scaleAuras = creature->GetAuraEffectsByType(SPELL_AURA_MOD_SCALE);
+            for (AuraEffect const* aurEff : scaleAuras)
+            {
+                if (!aurEff)
+                    continue;
+
+                float factor = 1.0f + (static_cast<float>(aurEff->GetAmount()) / 100.0f);
+                if (factor > 0.05f)
+                    targetScale *= factor;
+            }
+        }
+
+        return std::clamp(targetScale, 0.05f, 25.0f);
+    }
+
     // Must be called ONLY while holding unique_lock<shared_mutex> on CacheMutex
     CachedBaseStats BuildCleanBaseStats(Creature* creature, CreatureTemplate const* cInfo, CreatureTemplate const* queryTemplate, bool suspectDirty)
     {
@@ -496,24 +552,7 @@ namespace GlobalScaleConfig
             baseStats.ScaledMaxHealth = baseStats.OriginalMaxHealth;
             baseStats.OriginalMaxMana = cStats->GenerateMana(cInfo);
             baseStats.OriginalArmor = cStats->GenerateArmor(cInfo);
-
-            // Resolve native scale from CreatureModel (scale was moved to creature_template_model)
-            float nativeScale = 1.0f;
-            uint32 nativeDisplayId = creature->GetNativeDisplayId();
-            for (uint32 idx = 0; idx < 4; ++idx)
-            {
-                if (CreatureModel const* model = cInfo->GetModelByIdx(idx))
-                {
-                    if (model->CreatureDisplayID == nativeDisplayId && model->DisplayScale > 0.0f)
-                    {
-                        nativeScale = model->DisplayScale;
-                        break;
-                    }
-                    if (idx == 0 && model->DisplayScale > 0.0f)
-                        nativeScale = model->DisplayScale;
-                }
-            }
-            baseStats.OriginalScale = nativeScale;
+            baseStats.OriginalScale = ResolveSafeNativeScale(creature, cInfo);
 
             // CreatureTemplate::resistance[1..6] maps to Holy..Arcane in AzerothCore
             for (int i = 0; i < 6; ++i)
@@ -542,7 +581,7 @@ namespace GlobalScaleConfig
             baseStats.ScaledMaxHealth = liveHP;
             baseStats.OriginalMaxMana = creature->GetMaxPower(POWER_MANA);
             baseStats.OriginalArmor = creature->GetArmor();
-            baseStats.OriginalScale = creature->GetFloatValue(OBJECT_FIELD_SCALE_X);
+            baseStats.OriginalScale = ResolveSafeNativeScale(creature, cInfo);
 
             for (int i = 0; i < 6; ++i)
                 baseStats.OriginalResistances[i] = creature->GetUInt32Value(UNIT_FIELD_RESISTANCES + 1 + i);
@@ -1667,6 +1706,161 @@ namespace GlobalScaleConfig
         return false;
     }
 
+    uint32 GetClassSpellFamily(uint8 playerClass)
+    {
+        switch (playerClass)
+        {
+            case CLASS_WARRIOR:      return SPELLFAMILY_WARRIOR;
+            case CLASS_PALADIN:      return SPELLFAMILY_PALADIN;
+            case CLASS_HUNTER:       return SPELLFAMILY_HUNTER;
+            case CLASS_ROGUE:        return SPELLFAMILY_ROGUE;
+            case CLASS_PRIEST:       return SPELLFAMILY_PRIEST;
+            case CLASS_DEATH_KNIGHT: return SPELLFAMILY_DEATHKNIGHT;
+            case CLASS_SHAMAN:       return SPELLFAMILY_SHAMAN;
+            case CLASS_MAGE:         return SPELLFAMILY_MAGE;
+            case CLASS_WARLOCK:      return SPELLFAMILY_WARLOCK;
+            case CLASS_DRUID:        return SPELLFAMILY_DRUID;
+            default:                 return SPELLFAMILY_GENERIC;
+        }
+    }
+
+    bool HasPotentialReflectContext(Unit const* attacker, SpellInfo const* spellInfo, bool isPeriodic)
+    {
+        if (!attacker || !spellInfo || spellInfo->DmgClass != SPELL_DAMAGE_CLASS_MAGIC)
+            return false;
+
+        if (attacker->HasAuraType(SPELL_AURA_REFLECT_SPELLS))
+            return true;
+
+        if (attacker->HasAuraType(SPELL_AURA_REFLECT_SPELLS_SCHOOL))
+        {
+            auto const& schoolAuras = attacker->GetAuraEffectsByType(SPELL_AURA_REFLECT_SPELLS_SCHOOL);
+            for (AuraEffect const* aurEff : schoolAuras)
+            {
+                if (aurEff && (static_cast<uint32>(aurEff->GetMiscValue()) & spellInfo->SchoolMask) != 0)
+                    return true;
+            }
+        }
+
+        Player const* reflector = attacker->ToPlayer();
+        if (!reflector)
+        {
+            if (Unit const* owner = attacker->GetCharmerOrOwner())
+                reflector = owner->ToPlayer();
+        }
+
+        if (reflector && reflector->getClass() == CLASS_WARRIOR)
+        {
+            if (isPeriodic)
+                return true;
+
+            SpellHistory const* spellHistory = reflector->GetSpellHistory();
+            if (spellHistory && spellHistory->HasCooldown(23920))
+                return true;
+        }
+
+        return false;
+    }
+
+    bool IsReflectableMagicSpell(SpellInfo const* spellInfo)
+    {
+        if (!spellInfo)
+            return false;
+
+        if (spellInfo->DmgClass != SPELL_DAMAGE_CLASS_MAGIC)
+            return false;
+
+        if (spellInfo->IsPositive())
+            return false;
+
+        // 0x00000040u = SPELL_ATTR0_PASSIVE
+        if ((spellInfo->Attributes & 0x00000040u) != 0)
+            return false;
+
+        // 0x00000080u = SPELL_ATTR1_CANT_BE_REFLECTED
+        if ((spellInfo->AttributesEx & 0x00000080u) != 0)
+            return false;
+
+        if (spellInfo->IsTargetingArea())
+            return false;
+
+        return true;
+    }
+
+    bool IsConfirmedPlayerReflectedSpell(Unit const* attacker, Creature const* targetCreature, SpellInfo const* spellInfo, uint32 nativeLevel)
+    {
+        if (!attacker || !targetCreature || !spellInfo)
+            return false;
+
+        Player const* reflector = attacker->ToPlayer();
+        if (!reflector)
+        {
+            if (Unit const* owner = attacker->GetCharmerOrOwner())
+                reflector = owner->ToPlayer();
+        }
+
+        if (!reflector)
+            return false;
+
+        if (reflector->HasSpell(spellInfo->Id))
+            return false;
+
+        if (nativeLevel < 70 && spellInfo->SpellLevel >= 71)
+            return false;
+
+        for (uint8 slot = EQUIPMENT_SLOT_START; slot < EQUIPMENT_SLOT_END; ++slot)
+        {
+            if (Item const* item = reflector->GetItemByPos(INVENTORY_SLOT_BAG_0, slot))
+            {
+                if (ItemTemplate const* proto = item->GetTemplate())
+                {
+                    for (auto const& itemSpell : proto->Spells)
+                    {
+                        if (itemSpell.SpellId == spellInfo->Id)
+                            return false;
+                    }
+                }
+            }
+        }
+
+        if (spellInfo->SpellFamilyName == SPELLFAMILY_GENERIC)
+        {
+            switch (spellInfo->Id)
+            {
+                case 54757: // Hand-Mounted Pyro Rocket
+                case 13898: // Fiery Weapon
+                case 46630: // Deathfrost
+                case 60203: // Darkmoon Card: Death
+                case 67714: // Reign of the Unliving (NM)
+                case 67759: // Reign of the Unliving (HM)
+                case 71871: // Bryntroll (NM)
+                case 71872: // Bryntroll (HM)
+                    return false;
+                default:
+                    break;
+            }
+        }
+
+        uint32 playerFamily = GetClassSpellFamily(reflector->getClass());
+        if (playerFamily != SPELLFAMILY_GENERIC && spellInfo->SpellFamilyName == playerFamily)
+        {
+            bool creatureOwnsSpell = false;
+            for (uint32 mobSpellId : targetCreature->m_spells)
+            {
+                if (mobSpellId == spellInfo->Id)
+                {
+                    creatureOwnsSpell = true;
+                    break;
+                }
+            }
+
+            if (!creatureOwnsSpell && (spellInfo->SpellLevel == 0 || spellInfo->SpellLevel >= 71))
+                return false;
+        }
+
+        return true;
+    }
+
     bool IsFriendlyOrCityNPC(Creature const* creature, CreatureTemplate const* cInfo)
     {
         if (!creature || !cInfo)
@@ -2277,8 +2471,8 @@ namespace GlobalScaleConfig
                 for (int i = 0; i < 6; ++i)
                     creature->SetUInt32Value(UNIT_FIELD_RESISTANCES + 1 + i, baseStats.OriginalResistances[i]);
 
-                creature->SetObjectScale(baseStats.OriginalScale);
-
+                if (baseStats.OriginalScale > 0.05f)
+                    creature->SetObjectScale(baseStats.OriginalScale);
                 {
                     std::unique_lock<std::shared_mutex> lock(CacheMutex);
                     scaledCreatures.erase(creatureGuid);
@@ -2539,26 +2733,25 @@ namespace GlobalScaleConfig
 
         if (!damageOnly && !isTrigger)
         {
-            float targetScale = baseStats.OriginalScale * scaleMult;
-            if (targetScale > 0.0f)
+            float baseTargetScale = baseStats.OriginalScale * scaleMult;
+            if (baseTargetScale > 0.05f)
             {
                 float prevScaledScale = baseStats.ScaledScale;
-                bool hasDynamicScaleAura = creature->HasAuraType(SPELL_AURA_MOD_SCALE) ||
-                                           creature->HasAuraType(SPELL_AURA_TRANSFORM) ||
-                                           creature->HasAuraType(SPELL_AURA_MOD_SHAPESHIFT);
+                bool hasTransformAura = creature->HasAuraType(SPELL_AURA_TRANSFORM) ||
+                                        creature->HasAuraType(SPELL_AURA_MOD_SHAPESHIFT);
+                bool isHiddenOrEvading = creature->IsInEvadeMode() || creature->GetDisplayId() == 11686;
                 bool hasActiveOrPreviousSizeOverride = (std::abs(scaleMult - 1.0f) > 0.0001f) ||
                                                        (std::abs(prevScaledScale - baseStats.OriginalScale) > 0.0001f);
 
-                baseStats.ScaledScale = targetScale;
+                baseStats.ScaledScale = baseTargetScale;
 
-                bool allowScaleWrite = hasActiveOrPreviousSizeOverride &&
-                                       !hasDynamicScaleAura &&
-                                       (!creature->IsInCombat() || !alreadyScaled);
-
-                if (allowScaleWrite &&
-                    std::abs(creature->GetFloatValue(OBJECT_FIELD_SCALE_X) - targetScale) > 0.0001f)
+                if (hasActiveOrPreviousSizeOverride && !hasTransformAura && !isHiddenOrEvading)
                 {
-                    creature->SetObjectScale(targetScale);
+                    float effectiveTargetScale = ComputeEffectiveTargetScale(creature, baseTargetScale);
+                    if (std::abs(creature->GetFloatValue(OBJECT_FIELD_SCALE_X) - effectiveTargetScale) > 0.001f)
+                    {
+                        creature->SetObjectScale(effectiveTargetScale);
+                    }
                 }
             }
 
@@ -2797,6 +2990,22 @@ namespace GlobalScaleConfig
                             SyncVisualRankToNearbyPlayers(creature, cachedVisualRank, cachedVisualFlags, false);
                         }
 
+                        bool hasSizeOverride = (cachedScaledScale > 0.05f) && (std::abs(cachedScaledScale - cachedOriginalScale) > 0.001f);
+                        if (!creature->IsTrigger() &&
+                            !IsPlayerOwnedOrControlled(creature) &&
+                            !creature->IsInEvadeMode() &&
+                            creature->GetDisplayId() != 11686 &&
+                            hasSizeOverride &&
+                            !creature->HasAuraType(SPELL_AURA_TRANSFORM) &&
+                            !creature->HasAuraType(SPELL_AURA_MOD_SHAPESHIFT))
+                        {
+                            float effectiveTargetScale = ComputeEffectiveTargetScale(creature, cachedScaledScale);
+                            if (std::abs(creature->GetFloatValue(OBJECT_FIELD_SCALE_X) - effectiveTargetScale) > 0.001f)
+                            {
+                                creature->SetObjectScale(effectiveTargetScale);
+                            }
+                        }
+
                         if (creature->IsInCombat()) {
                             uint32 liveMaxHp = creature->GetMaxHealth();
                             bool hasMaxHpAura = creature->HasAuraType(SPELL_AURA_MOD_INCREASE_HEALTH) ||
@@ -2855,18 +3064,6 @@ namespace GlobalScaleConfig
                                 if (itBase != creatureBaseStatsCache.end())
                                     itBase->second.TempScaledMaxHealth = 0;
                             }
-
-                            bool hasSizeOverride = (cachedScaledScale > 0.0f) && (std::abs(cachedScaledScale - cachedOriginalScale) > 0.001f);
-                            if (!creature->IsTrigger() && hasSizeOverride &&
-
-                                !creature->HasAuraType(SPELL_AURA_MOD_SCALE) &&
-                                !creature->HasAuraType(SPELL_AURA_TRANSFORM) &&
-                                !creature->HasAuraType(SPELL_AURA_MOD_SHAPESHIFT) &&
-                                std::abs(creature->GetFloatValue(OBJECT_FIELD_SCALE_X) - cachedScaledScale) > 0.001f)
-                            {
-                                creature->SetObjectScale(cachedScaledScale);
-                            }
-
                             if (creature->GetHealth() < creature->GetMaxHealth())
                             {
                                 if (creature->IsSummon() || creature->IsPet() || creature->IsGuardian() || !creature->GetCharmerOrOwnerGUID().IsEmpty())
@@ -4540,8 +4737,22 @@ void Global_Scaling_UnitScript::OnUnitEnterCombat(Unit* unit, Unit*)
 
 void Global_Scaling_UnitScript::ModifySpellDamageTaken(Unit* target, Unit* attacker, int32& damage, SpellInfo const* spellInfo)
 {
-    if (!attacker || !target || attacker == target || damage <= 0) return;
+    if (!attacker || !target || damage <= 0) return;
 
+    bool isSelfReflected = false;
+    if (attacker == target)
+    {
+        Creature* selfCreature = attacker->ToCreature();
+        if (!selfCreature || selfCreature->IsCritter() || !selfCreature->IsInWorld() || !selfCreature->FindMap() ||
+            GlobalScaleConfig::IsPlayerOwnedOrControlled(selfCreature) ||
+            !GlobalScaleConfig::IsReflectableMagicSpell(spellInfo))
+        {
+            return;
+        }
+        isSelfReflected = true;
+    }
+
+    bool isPlayerReflected = false;
     Creature* creature = attacker->ToCreature();
     if (!creature)
     {
@@ -4549,8 +4760,26 @@ void Global_Scaling_UnitScript::ModifySpellDamageTaken(Unit* target, Unit* attac
             creature = owner->ToCreature();
     }
 
+    if (!creature || GlobalScaleConfig::IsPlayerOwnedOrControlled(creature))
+    {
+        if (spellInfo && GlobalScaleConfig::IsPlayerOwnedOrControlled(attacker) &&
+            GlobalScaleConfig::HasPotentialReflectContext(attacker, spellInfo, false)) 
+        {
+            Creature* targetCreature = target->ToCreature();
+            if (targetCreature && !targetCreature->IsCritter() && targetCreature->IsInWorld() && targetCreature->FindMap() &&
+                !GlobalScaleConfig::IsPlayerOwnedOrControlled(targetCreature) &&
+                GlobalScaleConfig::IsReflectableMagicSpell(spellInfo))
+            {
+                creature = targetCreature;
+                isPlayerReflected = true;
+            }
+        }
+
+        if (!isPlayerReflected)
+            return;
+    }
+
     if (!creature || creature->IsCritter() || !creature->IsInWorld() || !creature->FindMap()) return;
-    if (GlobalScaleConfig::IsPlayerOwnedOrControlled(creature)) return;
 
     GlobalScaleConfig::EnsureConfigLoaded();
 
@@ -4644,6 +4873,9 @@ void Global_Scaling_UnitScript::ModifySpellDamageTaken(Unit* target, Unit* attac
     if (!isActivelyScaled)
         return;
 
+    if (isPlayerReflected && !GlobalScaleConfig::IsConfirmedPlayerReflectedSpell(attacker, creature, spellInfo, nativeLevel))
+        return;
+
     bool isWeaponBasedSpell = false;
     bool usesSpellSchoolForWeaponDmg = false;
     bool isRangedWeaponSchoolSpell = false;
@@ -4656,9 +4888,9 @@ void Global_Scaling_UnitScript::ModifySpellDamageTaken(Unit* target, Unit* attac
 
     if (spellInfo)
     {
-        if (!hasCustomOverride && spellInfo->SpellFamilyName != SPELLFAMILY_GENERIC)
+        if (!isPlayerReflected && !hasCustomOverride && spellInfo->SpellFamilyName != SPELLFAMILY_GENERIC)
         {
-            if (creature->HasAuraType(SPELL_AURA_REFLECT_SPELLS) || creature->HasAuraType(SPELL_AURA_REFLECT_SPELLS_SCHOOL))
+            if (!isSelfReflected && (creature->HasAuraType(SPELL_AURA_REFLECT_SPELLS) || creature->HasAuraType(SPELL_AURA_REFLECT_SPELLS_SCHOOL)))
                 return;
 
             if (nativeLevel < 70 && spellInfo->SpellLevel >= 71)
@@ -4812,8 +5044,20 @@ void Global_Scaling_UnitScript::ModifySpellDamageTaken(Unit* target, Unit* attac
 
 void Global_Scaling_UnitScript::ModifyPeriodicDamageAurasTick(Unit* target, Unit* attacker, uint32& damage, SpellInfo const* spellInfo)
 {
-    if (!attacker || !target || attacker == target || damage <= 0) return;
+    if (!attacker || !target || damage <= 0) return;
 
+    if (attacker == target)
+    {
+        Creature* selfCreature = attacker->ToCreature();
+        if (!selfCreature || selfCreature->IsCritter() || !selfCreature->IsInWorld() || !selfCreature->FindMap() ||
+            GlobalScaleConfig::IsPlayerOwnedOrControlled(selfCreature) ||
+            !GlobalScaleConfig::IsReflectableMagicSpell(spellInfo))
+        {
+            return;
+        }
+    }
+
+    bool isPlayerReflected = false;
     Creature* creature = attacker->ToCreature();
     if (!creature)
     {
@@ -4821,8 +5065,26 @@ void Global_Scaling_UnitScript::ModifyPeriodicDamageAurasTick(Unit* target, Unit
             creature = owner->ToCreature();
     }
 
+    if (!creature || GlobalScaleConfig::IsPlayerOwnedOrControlled(creature))
+    {
+        if (spellInfo && GlobalScaleConfig::IsPlayerOwnedOrControlled(attacker) &&
+            GlobalScaleConfig::HasPotentialReflectContext(attacker, spellInfo, true))
+        {
+            Creature* targetCreature = target->ToCreature();
+            if (targetCreature && !targetCreature->IsCritter() && targetCreature->IsInWorld() && targetCreature->FindMap() &&
+                !GlobalScaleConfig::IsPlayerOwnedOrControlled(targetCreature) &&
+                GlobalScaleConfig::IsReflectableMagicSpell(spellInfo))
+            {
+                creature = targetCreature;
+                isPlayerReflected = true;
+            }
+        }
+
+        if (!isPlayerReflected)
+            return;
+    }
+
     if (!creature || creature->IsCritter() || !creature->IsInWorld() || !creature->FindMap()) return;
-    if (GlobalScaleConfig::IsPlayerOwnedOrControlled(creature)) return;
 
     GlobalScaleConfig::EnsureConfigLoaded();
 
@@ -4897,6 +5159,9 @@ void Global_Scaling_UnitScript::ModifyPeriodicDamageAurasTick(Unit* target, Unit
     if (!isActivelyScaled)
         return;
 
+    if (isPlayerReflected && !GlobalScaleConfig::IsConfirmedPlayerReflectedSpell(attacker, creature, spellInfo, nativeLevel))
+        return;
+
     bool isWeaponBasedSpell = false;
     bool hasRealPointsPerLevel = false;
     uint32 nativeTickDmg = 0;
@@ -4906,7 +5171,7 @@ void Global_Scaling_UnitScript::ModifyPeriodicDamageAurasTick(Unit* target, Unit
 
     if (spellInfo)
     {
-        if (!hasCustomOverride && spellInfo->SpellFamilyName != SPELLFAMILY_GENERIC && nativeLevel < 70 && spellInfo->SpellLevel >= 71)
+        if (!isPlayerReflected && !hasCustomOverride && spellInfo->SpellFamilyName != SPELLFAMILY_GENERIC && nativeLevel < 70 && spellInfo->SpellLevel >= 71)
             return;
 
         for (uint8 i = 0; i < MAX_SPELL_EFFECTS; ++i)
