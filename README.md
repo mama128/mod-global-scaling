@@ -25,7 +25,7 @@ Instead of flat, one-size-fits-all multipliers, all default settings are tuned a
 ## 🎯 What to Expect (Design Philosophy & Baselines)
 
 <details>
-<summary><strong>Click to view Tier 10 endgame baselines & v2.1.3 balancing note</strong></summary>
+<summary><strong>Click to view Tier 10 endgame baselines & v2.1.4 balancing note</strong></summary>
 
 When installing this module with the default configuration (`mod_global_scaling.conf.dist`), players can expect the entire world of Azeroth, Outland, and Northrend to be calibrated around **Tier 10 (Patch 3.3.5a) endgame standards**:
 
@@ -37,7 +37,7 @@ When installing this module with the default configuration (`mod_global_scaling.
 - **Legacy Rewards (Optional Quest XP & Corpse Money):** Corpse copper/silver/gold scales automatically toward WotLK baselines via the startup `BaseGold` median table (enabled by default), while optional `QuestXP.dbc` scaling keeps legacy quests rewarding during leveling and converts scaled XP into bonus gold at Level 80.
 - **Battlegrounds & Arenas:** Excluded by default (`GlobalScaling.AffectBattlegroundsAndArena = 0`) to preserve native PvP NPC tuning in maps like Alterac Valley and Isle of Conquest, and can be enabled optionally in the config.
 
-> **Balancing Note (v2.1.3):** With the scaling architecture standardized since v2.1.1 (barring any undiscovered bugs) and v2.1.3 focusing strictly on quality-of-life, performance, and optional features like Battlegrounds/Arena support, no balance values have been altered. To avoid disrupting existing setups—especially for users who prefer using **Global Multipliers** to increase or decrease difficulty—the current overworld, instance, and raid multiplier configuration remains the default "not too easy, not too hard" baseline geared toward WotLK endgame progression (ICC / Ruby Sanctum gear level). These defaults will stay unchanged unless, of course, an even better architecture is developed.
+> **Balancing Note (v2.1.4):** With the scaling architecture standardized since v2.1.1 (barring any undiscovered bugs) and v2.1.3–v2.1.4 focusing strictly on quality-of-life, bug fixes, performance, and optional features like Battlegrounds/Arena support, no balance values have been altered. To avoid disrupting existing setups—especially for users who prefer using **Global Multipliers** to increase or decrease difficulty—the current overworld, instance, and raid multiplier configuration remains the default "not too easy, not too hard" baseline geared toward WotLK endgame progression (ICC / Ruby Sanctum gear level). These defaults will stay unchanged unless, of course, an even better architecture is developed.
 >
 > From there, feel free to handle final balancing however you see fit via `mod_global_scaling.conf`—increase multipliers for a tougher challenge, or lower them (even below `1.0`) to tailor the experience to your liking.
 
@@ -115,7 +115,7 @@ Scale legacy corpse copper drops cleanly without arbitrary exponential formulas 
 - **Native Level Preservation:** Creatures whose native spawn level is already higher than the calculated target level are not down-scaled, preserving their native `WeaponSkill` (`Level * 5`) against tanks.
 - **Dynamic Combat, Respawn & Scripted Boss Tracking:** Per-creature periodic checks, combat hooks, and a lightweight player-side scaling watchdog (`player->m_Events`) ensure that tank debuffs on pull (e.g., *Demoralizing Shout*, *Thunder Clap*), phase shifts, temporary lower max-health combat phases (such as *Halazzi*'s split phase), respawns, or scripted boss `Reset()` / `KillAllEvents(false)` routines do not revert a creature's stats or strip scaling before or during combat.
 - **Enemy Pet & Summon Scaling:** Summoned enemy pets scale cleanly via `CreatureBaseStats` using their spawned level for health and melee hits *(see **Troubleshooting & FAQ** below for the rare low-level pets with AP/SP-scaled abilities)*.
-- **Reflected Spell Protection:** Automatically detects and ignores high-rank player spells reflected back by low-level creatures (e.g., *Obsidian Sentinel* or *Thorns*/*Fire Shield* effects) when `spellInfo->SpellLevel >= 71` on lower-level native mobs or when `SPELL_AURA_REFLECT_SPELLS` is active.
+- **Bidirectional Reflected Spell Handling (Player & Enemy Safeguards):** Enemy spells and DoTs reflected back by players (e.g., Protection Warrior *Spell Reflection* / *Improved Spell Reflection*) scale to match the creature's scaled spell output across both AzerothCore reflection paths (`attacker == target` self-hits and player-attributed casts), with a zero-lock fast path and strict filtering so learned player spells, item/enchant/trinket procs, and class procs are never scaled. Simultaneously, existing enemy-reflect safeguards continue to ignore high-rank player spells reflected back by lower-level creatures (`SpellLevel >= 71` or active `SPELL_AURA_REFLECT_SPELLS`).
 - **Mana Burn & Power Drain Protection:** Direct and periodic mana burn/drain effects (`SPELL_EFFECT_POWER_BURN`, `SPELL_EFFECT_POWER_DRAIN`, `SPELL_AURA_PERIODIC_MANA_LEECH`) are excluded from spell damage multipliers unless manually overridden in `CustomDamageSpells`. This preserves their native tooltip behavior (e.g., `0.5` damage per point of mana drained) and prevents double-dipping against Level 80 player mana pools.
 - **Master & Difficulty Entry Support:** Automatically checks both `creature->GetEntry()` (Master Wowhead ID) and `cInfo->Entry` (`difficulty_entry_1/2/3`) for `CustomCreatures`, `ExcludedCreatures`, `ForceBossCreatures`, `ForceCreatureRanks`, and `SizeOverride.Creatures`.
 - **Corpse & Loot Protection:** Strict `IsAlive() && !isDead()` checks across all events and periodic timers prevent dead creatures from being reset to 1 HP and breaking skinning or loot tables.
@@ -158,7 +158,7 @@ Fine-tune specific encounters without recompiling:
   - **Instances (`SizeOverride.Maps`):** Multiplies the visual model scale of trash mobs and bosses per dungeon/raid instance (`MapID`). In Vanilla World of Warcraft, low-level dungeons (such as *Ragefire Chasm* or *The Deadmines*) natively feature much smaller creature and boss models compared to high-level endgame instances. This setting lets you scale up their physical presence so they look as intimidating as their new Level 80 endgame stats.
   - **Creatures (`SizeOverride.Creatures`):** Multiplies the visual size of a specific creature or boss by its `EntryID`, taking absolute priority over both map-wide and overworld settings.
   - **Automatic Friendly & Reputation NPC Protection (`SizeOverride.AffectFriendlyNPCs = 0`):** By default, friendly Alliance/Horde NPCs, Sanctuary/City citizens, Quest Givers, Vendors, Trainers, Guards, and Reputation-gated factions (e.g., *Timbermaw Hold*, *Sons of Hodir*, *The Oracles*, *Sporeggar*, *Aldor/Scryers*) keep their original `1.0x` visual size while still receiving full Level 80 combat stat scaling. Hostile monsters, including enemies killed for reputation, are resized normally.
-  - **Combat & Aura-Safe Size Preservation:** Visual scale overrides are never forced during combat or while dynamic size/transform/shapeshift auras (`SPELL_AURA_MOD_SCALE`, `SPELL_AURA_TRANSFORM`, `SPELL_AURA_MOD_SHAPESHIFT`) are active, preventing size rubber-banding on phase-changing or buff-stealing bosses (such as *Halazzi* and *Hex Lord Malacrass*).
+  - **Combat & Aura-Safe Size Preservation:** Native scale baselines are resolved cleanly from `CreatureModel::DisplayScale` (`ResolveSafeNativeScale`) so spawn animations cannot poison cached sizes. `SizeOverride` stays maintained both in and out of combat while composing `SPELL_AURA_MOD_SCALE` modifiers cleanly on top of the overridden scale, and safely yields during `SPELL_AURA_TRANSFORM` / `SPELL_AURA_MOD_SHAPESHIFT` auras, evade states, or hidden script display IDs (`11686`).
 
 </details>
 
@@ -368,10 +368,11 @@ All module commands are grouped under `.gscaling`:
 3. Copy `mod_global_scaling.conf.dist` to your server's `configs/modules/` directory and rename it to `mod_global_scaling.conf`.
 4. Start `worldserver` and customize `mod_global_scaling.conf` to fit your server's balance preferences.
 
-### Upgrading from `v1.x`, `v2.0.0`, or `v2.1.x` to `v2.1.3`
+### Upgrading from `v1.x`, `v2.0.0`, or `v2.1.x` to `v2.1.4`
 - **From `v1.x`:** Replace your active `configs/modules/mod_global_scaling.conf` with a fresh copy of `mod_global_scaling.conf.dist` (legacy `MinNativeLevel`, `CatchUp.*`, and `Exponent.*.{HP|Mana|Damage|Armor}` keys were removed, and old `5.0`–`15.0` `.Gold` multipliers will over-inflate drops now that `BaseGold` scales corpse money automatically). Re-apply any custom overrides and check column 9 (`Gold`) in personal `GlobalScaling.CustomCreatures` entries.
 - **From `v2.0.0`:** Copy the new `GlobalScaling.QuestXP.*` and `GlobalScaling.Gold.*` blocks into your active `mod_global_scaling.conf`, and bring Overworld/Instance `.Gold` multipliers in line with `mod_global_scaling.conf.dist` (`1.0`–`2.0` defaults).
 - **From `v2.1.0` / `v2.1.1` / `v2.1.2`:** Pull the latest C++ source, recompile, and optionally add `GlobalScaling.AffectBattlegroundsAndArena = 0` and `GlobalScaling.Overworld.DynamicRank.AffectBattlegroundsAndArena = 0` to your active `mod_global_scaling.conf` to avoid startup missing-property warnings (both default to `0` if omitted).
+- **From `v2.1.3`:** Pull the latest C++ source and recompile—no `mod_global_scaling.conf` changes are required.
 
 ---
 
