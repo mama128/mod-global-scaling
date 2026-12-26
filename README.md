@@ -9,6 +9,8 @@ Instead of flat, one-size-fits-all multipliers, all default settings are tuned a
 **Level scaling** runs **upward-only** in memory (creatures scale up in level or revert cleanly to their cached native stats, without downgrading below their native level), while **stat multipliers** can be set above or below `1.0` to make encounters harder or easier. The module is also designed to stay **Playerbot-safe**. For players who want non-80 progression or custom brackets, it offers optional dynamic level-tracking modes, **`FollowPlayer`** (Overworld/solo) and **`FollowInstanceLeader`** (per-instance group/raid leader), which can be paired with custom `.conf` multipliers and `QuestXP.dbc` scaling.
 
 > **Want to customize boss encounters beyond levels and stats, such as CC immunity for Vanilla bosses?** Check out **[mod-epic-bosses](https://github.com/mama128/mod-epic-bosses)**.
+>
+> **Want scaled creatures, dungeons, raids, quests, and chests to also drop level-appropriate equipment?** Check out **[mod-global-scaling-loot](https://github.com/mama128/mod-global-scaling-loot)**.
 
 > 📋 **Recent Changes:** See [CHANGELOG.md](CHANGELOG.md) for the full version history.
 
