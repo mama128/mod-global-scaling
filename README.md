@@ -1,6 +1,6 @@
 # mod-global-scaling (AzerothCore 3.3.5a)
 
-![mod-global-scaling](https://raw.githubusercontent.com/mama128/mod-global-scaling/main/Banner.png)
+![mod-global-scaling](https://raw.githubusercontent.com/mama128/mod-global-scaling/main/banner.png)
 
 **`mod-global-scaling`** is an in-memory C++ module for **AzerothCore 3.3.5a (Wrath of the Lich King)** built and balanced **primarily for Level 80 endgame content**. It dynamically scales world zones, dungeons, raids, world bosses, legacy quest XP/gold, and creature corpse money drops across **Vanilla**, **The Burning Crusade**, and **Wrath of the Lich King** so legacy content stays challenging and rewarding at max level with no permanent database edits.
 
