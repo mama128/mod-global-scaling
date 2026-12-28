@@ -102,18 +102,25 @@ GlobalScaling.ExcludedCreatures = "31144,31146,32546,32543,32542,31143,32541,325
 # ==============================================================================
 #
 #    GlobalScaling.FollowPlayer.Enable
-#        Description: Dynamically matches the scaling base level to a single named player's
-#                     current level instead of using fixed BaseLevel values.
+#        Description: Dynamically matches the scaling base level to ONE active named player's
+#                     current level using true in-memory stats (100% native combat mechanics,
+#                     zero core/SQL edits) instead of fixed BaseLevel values.
 #                     Designed for solo servers so roaming Playerbots or other players never
-#                     trigger conflicting zone rescans.
+#                     trigger conflicting zone rescans. Does NOT provide retail-style
+#                     simultaneous per-observer Overworld scaling.
+#                     Upward-only: creatures natively above the player's level are never
+#                     downgraded, and CustomCreatures with a fixed BaseLevel keep it.
 #                     Can also be controlled live in-game with `.gscaling follow <me|Name|off|status>`.
 #        Default:     0 - (Disabled - uses fixed BaseLevel / Dungeon.BaseLevel / Raid.BaseLevel)
 #                     1 - (Enabled)
 #
 #    GlobalScaling.FollowPlayer.Names
 #        Description: Comma-separated list of character names eligible to drive the scaling level
-#                     (case-insensitive, e.g. "Arthas, Thrall"). The first listed character who
-#                     logs in becomes the active reference until they log out.
+#                     (case-insensitive, e.g. "Arthas, Thrall").
+#                     Works as a relay/priority list, NOT simultaneous multi-player Overworld
+#                     scaling: only ONE listed character is tracked at a time. The first to
+#                     log in becomes the active reference until they log out (handing off to
+#                     the next online listed character on logout or `.reload config`).
 #                     Strictly ignores Playerbots and unlisted players.
 #        Default:     ""
 #
@@ -168,8 +175,9 @@ GlobalScaling.FollowPlayer.OfflineFallback = 1
 #                     to the current group/raid leader's level inside each
 #                     isolated instance (or the solo player's level if ungrouped).
 #                     Because each instance runs on its own InstanceId, multiple
-#                     groups of different levels can run dungeons/raids without
-#                     listing character names or causing scan conflicts.
+#                     groups of different levels can run dungeons/raids simultaneously
+#                     with 100% native combat mechanics, without listing character names
+#                     or causing scan conflicts.
 #                     Cached per InstanceId so wipes/corpse runs keep the level.
 #                     Upward-only: creatures natively above the leader's level
 #                     are never downgraded.
