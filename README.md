@@ -461,8 +461,11 @@ To keep `mod-global-scaling` strictly **in-memory, plug-and-play, and zero-datab
 - **Direction:** Equipment progression is a separate system from creature, quest, and money scaling; if ever revisited, it belongs in a dedicated companion module rather than inside `mod-global-scaling`.
 
 ### 2. Retail-Style Per-Player Overworld Scaling (Different Levels per Observer)
-- **Why it is excluded:** In AzerothCore 3.3.5a, a creature's level, health pool, armor, and combat stats exist as a single shared server-side entity. Making the same Overworld mob appear and fight at different levels for different players simultaneously requires per-observer packet spoofing, percentage-based combat rewrites, and deep core hooks across threat, healing, AoE, and group play.
-- **Current alternative:** Use **`FollowPlayer` (`OnlyAroundPlayer = 1`)** for solo/named-player Overworld tracking (keeping distant Playerbots safe) and **`FollowInstanceLeader`** for isolated per-group scaling inside Dungeons and Raids (where each group runs on its own `InstanceId`).
+- **Why it is excluded:**
+  - **Shared server-side entity:** In AzerothCore 3.3.5a, a creature's level, health pool, armor, and combat stats exist as a single shared entity in memory. Without modifying the core, a pure module can only spoof per-observer visuals (displayed level/HP packets) and approximate fights via damage multipliers—leaving core-bound mechanics (armor mitigation, spell hit/resist tables, glancing/crushing blows, stealth detection, and aggro radius) tied to the creature's native level.
+  - **Not impossible, but breaks plug-and-play:** Bridging those gaps requires custom server core patches and database changes, violating this module's zero-core, zero-SQL philosophy and adding ongoing maintenance risk across AzerothCore updates.
+  - **Lower combat quality and higher risk:** Even with server modifications, combat still relies on virtual HP ratios and multiplier workarounds rather than true creature stats—delivering combat fidelity far below native in-memory scaling and introducing fragile edge cases across threat, healing, AoE, group play, XP/loot rules, and scripted encounters.
+- **Current alternative:** Use `FollowPlayer` (`OnlyAroundPlayer = 1`) for solo or named-player Overworld tracking (**one active tracked player at a time**, keeping distant Playerbots safe) and `FollowInstanceLeader` for isolated, simultaneous per-group scaling inside Dungeons and Raids (where each group runs on its own `InstanceId` with 100% native combat mechanics).
 
 ### 3. Creature Downleveling (Scaling Below Native `SpawnLevel`)
 - **Why it is excluded:**
