@@ -12,6 +12,8 @@ It also ships with an **optional (but strongly recommended) lightweight Lua clie
 
 > **Want scaled creatures, dungeons, raids, quests, and chests to also drop level-appropriate equipment (with optional Personal Loot, boss emblems & UI addon)?** Check out **[mod-global-scaling-loot](https://github.com/mama128/mod-global-scaling-loot)**.
 >
+> **Want dynamic Overworld Zone Objectives, Wanted Bounty Hunts (with live compass radar), Dungeon/Raid Objectives, Daily Contracts, and Streak rewards (with an optional live-tuning UI addon)?** Check out **[mod-global-scaling-objectives](https://github.com/mama128/mod-global-scaling-objectives)**.
+>
 > **Want to add Mythic+-style Dungeon/Raid Affixes, Vanilla/TBC immunity fixes, custom boss spells, or RAM-only RP overhauls (with an optional live-tuning UI addon)?** Check out **[mod-epic-bosses](https://github.com/mama128/mod-epic-bosses)**.
 >
 > **Want to rebalance classes, spells, talents, glyphs, procs, SP/AP coefficients, and pets live via `.ini` files (with an optional live tooltip addon)?** Check out **[mod-class-balancing](https://github.com/mama128/mod-class-balancing)**.
