@@ -10,11 +10,11 @@ Instead of flat, one-size-fits-all multipliers, all default settings are tuned a
 
 It also ships with an **optional (but strongly recommended) lightweight Lua client addon (`addons/GlobalScalingUI/`)** that syncs in real time via `CHAT_MSG_ADDON` (prefix `GSC`, zero packets sent to Playerbots) to provide a movable **Floating Status HUD**, a **5-tab Control Panel (`/gscale`)** including **live RAM-only Config tuning** (fixed levels, multipliers, environments, rewards, visuals, and `Follow`/`Promote` scopes without editing `.conf`), a **real-time Target Scaling Inspector & 1-click `.gscaling setrank`**, subtle creature tooltip hints, dungeon/raid entry banners, scaled max-level quest gold toasts, and a native **Interface → AddOns** options panel.
 
-> **Want scaled creatures, dungeons, raids, quests, and chests to also drop level-appropriate equipment?** Check out **[mod-global-scaling-loot](https://github.com/mama128/mod-global-scaling-loot)**.
+> **Want scaled creatures, dungeons, raids, quests, and chests to also drop level-appropriate equipment (with optional Personal Loot, boss emblems & UI addon)?** Check out **[mod-global-scaling-loot](https://github.com/mama128/mod-global-scaling-loot)**.
 >
-> **Want to customize boss encounters beyond levels and stats, such as CC immunity for Vanilla bosses?** Check out **[mod-epic-bosses](https://github.com/mama128/mod-epic-bosses)**.
+> **Want to add Mythic+-style Dungeon/Raid Affixes, Vanilla/TBC immunity fixes, custom boss spells, or RAM-only RP overhauls (with an optional live-tuning UI addon)?** Check out **[mod-epic-bosses](https://github.com/mama128/mod-epic-bosses)**.
 >
-> **Want to rebalance classes, spells, talents, glyphs, procs, SP/AP coefficients, and pets live via `.ini` files (with an optional tooltip addon)?** Check out **[mod-class-balancing](https://github.com/mama128/mod-class-balancing)**.
+> **Want to rebalance classes, spells, talents, glyphs, procs, SP/AP coefficients, and pets live via `.ini` files (with an optional live tooltip addon)?** Check out **[mod-class-balancing](https://github.com/mama128/mod-class-balancing)**.
 
 > 📋 **Recent Changes:** See [CHANGELOG.md](CHANGELOG.md) for the full version history.
 
