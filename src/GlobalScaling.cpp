@@ -16,6 +16,7 @@
 #include <vector>
 #include <utility>
 #include <atomic>
+#include <iomanip>
 #include "GridNotifiers.h"
 #include "GridNotifiersImpl.h"
 #include "Cell.h"
@@ -109,6 +110,19 @@ namespace
             return 2100000000u;
 
         return std::max<uint32>(1u, static_cast<uint32>(scaled));
+    }
+
+    bool IsLikelyBotPlayer(Player const* player)
+    {
+        if (!player)
+            return true;
+        WorldSession* session = const_cast<WorldSession*>(player->GetSession());
+        if (!session)
+            return true;
+        std::string const& addr = session->GetRemoteAddress();
+        if (addr.empty() || addr == "0.0.0.0" || addr == "<none>" || addr == "none")
+            return true;
+        return false;
     }
 
     WorldPacket BuildCreatureQueryPacket(CreatureTemplate const* ci, uint32 entry, uint32 visualRank, uint32 visualTypeFlags, LocaleConstant loc_idx)
@@ -218,6 +232,13 @@ namespace GlobalScaleConfig
     std::shared_mutex CacheMutex;
     std::mutex DynamicRanksMutex;
     std::mutex VisualRankMutex;
+    std::mutex AddonMutex;
+
+    constexpr char const* ADDON_PREFIX = "GSC";
+    bool AddonSync = true;
+    std::unordered_map<uint64, ObjectGuid> AddonSubscribers;
+
+    void BroadcastAddonStateToAll();
 
     bool Enable = true;
     bool AffectDungeons = true;
@@ -1501,6 +1522,7 @@ namespace GlobalScaleConfig
             GoldEnable = sConfigMgr->GetOption<bool>("GlobalScaling.Gold.Enable", true);
             GoldMaxRatio = std::max(1.0f, sConfigMgr->GetOption<float>("GlobalScaling.Gold.MaxRatio", 20.0f));
 
+            AddonSync = sConfigMgr->GetOption<bool>("GlobalScaling.AddonSync", true);
             VisualRankUpdateEnable = sConfigMgr->GetOption<bool>("GlobalScaling.VisualRankUpdate.Enable", true);
             DynamicRankEnable = sConfigMgr->GetOption<bool>("GlobalScaling.Overworld.DynamicRank.Enable", false);
             DynamicRankAffectDungeons = sConfigMgr->GetOption<bool>("GlobalScaling.Overworld.DynamicRank.AffectDungeons", false);
@@ -1684,6 +1706,8 @@ namespace GlobalScaleConfig
                 std::lock_guard<std::mutex> visLock(VisualRankMutex);
                 playerSentVisualRanks.clear();
             }
+
+            BroadcastAddonStateToAll();
         }
     }
 
@@ -2177,6 +2201,409 @@ namespace GlobalScaleConfig
         ctx.Mults.Heal       = MultGeneral * MultOverworld * ExpansionMult[ctx.Expansion].Heal       * ctx.Rank.Stats.Heal;
 
         return ctx;
+    }
+
+    //==============================================================================================
+    // Companion Addon Sync (CHAT_MSG_ADDON, prefix "GSC", zero packets sent to Playerbots)
+    //==============================================================================================
+
+    bool IsAddonSubscriber(Player const* player)
+    {
+        if (!player)
+            return false;
+        std::lock_guard<std::mutex> lock(AddonMutex);
+        return AddonSubscribers.count(player->GetGUID().GetRawValue()) > 0;
+    }
+
+    void SendAddonPacket(Player* player, std::string const& payload)
+    {
+        if (!player || !player->IsInWorld() || !player->GetSession() || IsLikelyBotPlayer(player))
+            return;
+
+        std::string fullMsg = std::string(ADDON_PREFIX) + "\t" + payload;
+        WorldPacket data(SMSG_MESSAGECHAT, 32 + fullMsg.size());
+        data << uint8(CHAT_MSG_WHISPER);
+        data << int32(LANG_ADDON);
+        data << player->GetGUID();
+        data << uint32(0);
+        data << player->GetGUID();
+        data << uint32(fullMsg.size() + 1);
+        data << fullMsg;
+        data << uint8(0);
+        player->SendDirectMessage(&data);
+    }
+
+    void SendAddonStateSync(Player* player)
+    {
+        if (!player || !IsAddonSubscriber(player))
+            return;
+
+        EnsureConfigLoaded();
+
+        bool syncOn = true;
+        bool enable = true, affDun = true, affRaid = true, affBG = false;
+        uint32 owLvl = 80, dunLvl = 80, raidLvl = 80;
+        float multGen = 1.0f, multOW = 1.0f, elemM = 0.38f, elemW = 0.38f;
+        bool qXpOn = false, qXpMaxG = true, qXpVis = true, goldOn = true, visRank = true;
+        float qXpMult = 1.0f, qXpGMult = 1.0f, goldMaxR = 20.0f;
+
+        bool fpOn = false, fpOW = true, fpDun = true, fpRaid = false, fpOnly = false, fpFb = true;
+        float fpRad = 200.0f;
+        bool ilOn = false, ilDun = true, ilRaid = true, ilPrio = true;
+
+        bool dynOn = false, dynT = false, dynE = false, dynC = false, dynD = false, dynR = false, dynB = false;
+        float dynDefRad = 150.0f;
+        std::vector<DynamicRankZone> zonesCopy;
+
+        {
+            std::shared_lock<std::shared_mutex> configLock(ConfigRWLock);
+            syncOn    = AddonSync;
+            enable    = Enable;
+            affDun    = AffectDungeons;
+            affRaid   = AffectRaids;
+            affBG     = AffectBattlegroundsAndArena;
+            owLvl     = BaseLevel;
+            dunLvl    = DungeonBaseLevel;
+            raidLvl   = RaidBaseLevel;
+            multGen   = MultGeneral;
+            multOW    = MultOverworld;
+            elemM     = ElementalMeleeMult;
+            elemW     = ElementalWeaponSpellMult;
+            qXpOn     = QuestXPEnable;
+            qXpMult   = QuestXPMult;
+            qXpMaxG   = QuestXPAffectMaxLevel;
+            qXpGMult  = QuestXPMaxLevelGoldMult;
+            qXpVis    = QuestXPVisualLevelEnable;
+            goldOn    = GoldEnable;
+            goldMaxR  = GoldMaxRatio;
+            visRank   = VisualRankUpdateEnable;
+
+            fpOn      = FollowPlayerEnable;
+            fpOW      = FollowPlayerAffectOverworld;
+            fpDun     = FollowPlayerAffectDungeons;
+            fpRaid    = FollowPlayerAffectRaids;
+            fpOnly    = FollowPlayerOnlyAroundPlayer;
+            fpRad     = FollowPlayerRadius;
+            fpFb      = FollowPlayerOfflineFallback;
+
+            ilOn      = FollowInstanceLeaderEnable;
+            ilDun     = FollowInstanceLeaderAffectDungeons;
+            ilRaid    = FollowInstanceLeaderAffectRaids;
+            ilPrio    = FollowInstanceLeaderPriorityOverNamed;
+
+            dynOn     = DynamicRankEnable;
+            dynT      = DynamicRankPromoteNormalToElite;
+            dynE      = DynamicRankPromoteEliteToBoss;
+            dynC      = DynamicRankAffectCityNPCs;
+            dynD      = DynamicRankAffectDungeons;
+            dynR      = DynamicRankAffectRaids;
+            dynB      = DynamicRankAffectBattlegroundsAndArena;
+            dynDefRad = DynamicRankDefaultRadius;
+            zonesCopy = DynamicRankZones;
+        }
+
+        if (!syncOn)
+            return;
+
+        uint32 fpLvl = FollowPlayerActiveLevel.load(std::memory_order_acquire);
+        bool fpManual = FollowPlayerManualOverride.load(std::memory_order_acquire);
+        std::string fpName = GetTrackedPlayerName();
+        bool isAdmin = player->GetSession() && player->GetSession()->GetSecurity() >= SEC_ADMINISTRATOR;
+
+        {
+            std::ostringstream oss;
+            oss << std::fixed << std::setprecision(2)
+                << "STATE|" << (enable ? 1 : 0) << "|" << (affDun ? 1 : 0) << "|" << (affRaid ? 1 : 0) << "|" << (affBG ? 1 : 0)
+                << "|" << owLvl << "|" << dunLvl << "|" << raidLvl
+                << "|" << multGen << "|" << multOW << "|" << elemM << "|" << elemW
+                << "|" << (qXpOn ? 1 : 0) << "|" << qXpMult << "|" << (qXpMaxG ? 1 : 0) << "|" << qXpGMult << "|" << (qXpVis ? 1 : 0)
+                << "|" << (goldOn ? 1 : 0) << "|" << std::setprecision(1) << goldMaxR
+                << "|" << (visRank ? 1 : 0) << "|" << (isAdmin ? 1 : 0);
+            SendAddonPacket(player, oss.str());
+        }
+
+        {
+            std::ostringstream oss;
+            oss << "FOLLOW|" << (fpOn ? 1 : 0) << "|" << (fpOW ? 1 : 0) << "|" << (fpDun ? 1 : 0) << "|" << (fpRaid ? 1 : 0)
+                << "|" << (fpOnly ? 1 : 0) << "|" << static_cast<uint32>(fpRad) << "|" << (fpFb ? 1 : 0)
+                << "|" << (fpManual ? 1 : 0) << "|" << fpLvl << "|" << fpName
+                << "|" << (ilOn ? 1 : 0) << "|" << (ilDun ? 1 : 0) << "|" << (ilRaid ? 1 : 0) << "|" << (ilPrio ? 1 : 0);
+            SendAddonPacket(player, oss.str());
+        }
+
+        {
+            std::ostringstream oss;
+            oss << "PROMOTE|" << (dynOn ? 1 : 0) << "|" << (dynT ? 1 : 0) << "|" << (dynE ? 1 : 0) << "|" << (dynC ? 1 : 0)
+                << "|" << (dynD ? 1 : 0) << "|" << (dynR ? 1 : 0) << "|" << (dynB ? 1 : 0)
+                << "|" << static_cast<uint32>(dynDefRad) << "|" << zonesCopy.size();
+            SendAddonPacket(player, oss.str());
+        }
+
+        SendAddonPacket(player, "ZONES|CLEAR");
+        size_t maxSend = std::min<size_t>(zonesCopy.size(), 12u);
+        for (size_t i = 0; i < maxSend; ++i)
+        {
+            DynamicRankZone const& z = zonesCopy[i];
+            std::ostringstream oss;
+            oss << "ZONE|" << (i + 1) << "|" << z.MapId << "|" << static_cast<int32>(z.X) << "|" << static_cast<int32>(z.Y)
+                << "|" << static_cast<uint32>(z.Radius) << "|" << (z.PromoteNormalToElite ? 1 : 0) << "|" << (z.PromoteEliteToBoss ? 1 : 0);
+            SendAddonPacket(player, oss.str());
+        }
+    }
+
+    void SendAddonEnvSync(Player* player)
+    {
+        if (!player || !IsAddonSubscriber(player))
+            return;
+
+        Map const* map = player->FindMap();
+        if (!map)
+            return;
+
+        EnsureConfigLoaded();
+
+        bool isDun = false, isRaid = false, isBG = false;
+        GetMapEnv(map, isDun, isRaid, isBG);
+        uint32 mapId = map->GetId();
+        uint32 diff = static_cast<uint32>(map->GetSpawnMode());
+        uint8 envType = isBG ? 3 : (isRaid ? 2 : (isDun ? 1 : 0));
+
+        bool syncOn = true, enable = true, isExcl = false, isActiveHere = true;
+        uint32 effBaseLvl = 80;
+        bool fpApply = false, fpFb = true, ilApply = false, ilPrio = true;
+        bool sizeOW = true, sizeMap = true, sizeFriendly = false;
+
+        {
+            std::shared_lock<std::shared_mutex> configLock(ConfigRWLock);
+            syncOn       = AddonSync;
+            enable       = Enable;
+            isExcl       = (ExcludedMaps.count(mapId) > 0);
+            isActiveHere = enable && !isExcl &&
+                           (!isDun || AffectDungeons) &&
+                           (!isRaid || AffectRaids) &&
+                           (!isBG || AffectBattlegroundsAndArena);
+            effBaseLvl   = isRaid ? RaidBaseLevel : (isDun ? DungeonBaseLevel : BaseLevel);
+            fpApply      = FollowPlayerEnable && (
+                               (isRaid && FollowPlayerAffectRaids) ||
+                               (isDun && FollowPlayerAffectDungeons) ||
+                               (!isDun && !isRaid && !isBG && FollowPlayerAffectOverworld));
+            fpFb         = FollowPlayerOfflineFallback;
+            ilApply      = FollowInstanceLeaderEnable && ((isRaid && FollowInstanceLeaderAffectRaids) || (isDun && FollowInstanceLeaderAffectDungeons));
+            ilPrio       = FollowInstanceLeaderPriorityOverNamed;
+            sizeOW       = SizeOverrideOverworldEnable;
+            sizeMap      = SizeOverrideMapsEnable;
+            sizeFriendly = SizeOverrideAffectFriendlyNPCs;
+        }
+
+        if (!syncOn)
+            return;
+
+        uint32 instLeaderLvl = 0;
+        std::string instLeaderName;
+        bool hasLeader = (isDun || isRaid) && ResolveInstanceLeaderLevel(map, instLeaderLvl, instLeaderName, false);
+
+        uint32 namedLvl = FollowPlayerActiveLevel.load(std::memory_order_acquire);
+        bool hasNamed = fpApply && (namedLvl > 0) && (FollowPlayerTrackedGuid.load(std::memory_order_acquire) != 0);
+
+        std::string lvlSource = isActiveHere ? "Fixed" : "Disabled";
+        if (isActiveHere && (ilApply || fpApply))
+        {
+            if (ilApply && ilPrio && hasLeader && instLeaderLvl > 0)
+            {
+                effBaseLvl = instLeaderLvl;
+                lvlSource  = "Leader";
+            }
+            else if (hasNamed)
+            {
+                effBaseLvl = namedLvl;
+                lvlSource  = "Follow";
+            }
+            else if (ilApply && hasLeader && instLeaderLvl > 0)
+            {
+                effBaseLvl = instLeaderLvl;
+                lvlSource  = "Leader";
+            }
+            else if (fpApply && !fpFb)
+            {
+                isActiveHere = false;
+                lvlSource    = "Paused";
+            }
+        }
+
+        std::ostringstream oss;
+        oss << "ENV|" << mapId << "|" << diff << "|" << static_cast<uint32>(envType)
+            << "|" << (isExcl ? 1 : 0) << "|" << (isActiveHere ? 1 : 0)
+            << "|" << effBaseLvl << "|" << lvlSource
+            << "|" << instLeaderName << "|" << instLeaderLvl
+            << "|" << (sizeOW ? 1 : 0) << "|" << (sizeMap ? 1 : 0) << "|" << (sizeFriendly ? 1 : 0);
+        SendAddonPacket(player, oss.str());
+    }
+
+    void SendAddonTargetSync(Player* player, Creature* creature)
+    {
+        if (!player || !IsAddonSubscriber(player))
+            return;
+
+        bool syncOn = true;
+        {
+            std::shared_lock<std::shared_mutex> configLock(ConfigRWLock);
+            syncOn = AddonSync;
+        }
+        if (!syncOn)
+            return;
+
+        if (!creature || !creature->IsInWorld() || !creature->FindMap())
+        {
+            SendAddonPacket(player, "TARGET|NONE");
+            return;
+        }
+
+        CreatureTemplate const* cInfo = creature->GetCreatureTemplate();
+        if (!cInfo)
+        {
+            SendAddonPacket(player, "TARGET|NONE");
+            return;
+        }
+
+        EnsureConfigLoaded();
+
+        uint64 guid = creature->GetGUID().GetRawValue();
+        uint32 masterEntry = creature->GetEntry();
+        uint32 mapId = creature->FindMap()->GetId();
+
+        uint8 dynRankOverride = RANK_NORMAL;
+        bool hasDynRankOverride = TryGetDynamicCreatureRank(guid, dynRankOverride);
+
+        CreatureScaleContext ctx;
+        bool isCustom = false;
+        bool isExcluded = false;
+        {
+            std::shared_lock<std::shared_mutex> configLock(ConfigRWLock);
+            ctx = GetCreatureScaleContext(creature, cInfo, hasDynRankOverride, dynRankOverride);
+            isCustom = (CustomCreatures.find(masterEntry) != CustomCreatures.end()) ||
+                       (CustomCreatures.find(cInfo->Entry) != CustomCreatures.end());
+            isExcluded = (ExcludedCreatures.count(masterEntry) > 0) ||
+                         (ExcludedCreatures.count(cInfo->Entry) > 0) ||
+                         (ExcludedMaps.count(mapId) > 0);
+        }
+
+        uint8 envType = ctx.IsBattleground ? 3 : (ctx.IsRaid ? 2 : (ctx.IsDungeon ? 1 : 0));
+        bool isElemMelee = (cInfo->dmgschool != SPELL_SCHOOL_NORMAL);
+
+        uint32 nativeLvl = std::max<uint32>(1u, cInfo->maxlevel > 0 ? cInfo->maxlevel : cInfo->minlevel);
+        float intHp = 1.0f, intDmg = 1.0f, intSpell = 1.0f, intDoT = 1.0f, intHeal = 1.0f, intCoreSp = 1.0f, effGold = 1.0f;
+        {
+            std::shared_lock<std::shared_mutex> lock(CacheMutex);
+            auto itCache = creatureBaseStatsCache.find(guid);
+            if (itCache != creatureBaseStatsCache.end() && itCache->second.AppliedRevision != 0)
+            {
+                nativeLvl = itCache->second.EffectiveNativeLevel;
+                intHp     = itCache->second.IntrinsicHpScale;
+                intDmg    = itCache->second.IntrinsicDmgScale;
+                intSpell  = itCache->second.IntrinsicSpellScale;
+                intDoT    = itCache->second.IntrinsicDoTScale;
+                intHeal   = itCache->second.IntrinsicHealScale;
+                intCoreSp = itCache->second.IntrinsicCoreSpellScale;
+                effGold   = itCache->second.EffectiveGoldMult;
+            }
+        }
+
+        std::string safeName = creature->GetName();
+        for (char& ch : safeName)
+            if (ch == '|' || ch == '\t' || ch == '\r' || ch == '\n')
+                ch = ' ';
+        if (safeName.size() > 48u)
+            safeName.resize(48u);
+
+        {
+            std::ostringstream oss;
+            oss << "TGT1|" << guid << "|" << masterEntry << "|" << cInfo->Entry
+                << "|" << static_cast<uint32>(envType) << "|" << (isCustom ? 1 : 0)
+                << "|" << (isElemMelee ? 1 : 0) << "|" << (isExcluded ? 1 : 0)
+                << "|" << static_cast<uint32>(ctx.NativeRank) << "|" << static_cast<uint32>(ctx.EffectiveRank)
+                << "|" << nativeLvl << "|" << static_cast<uint32>(creature->GetLevel())
+                << "|" << ctx.Rank.LevelBonus << "|" << ctx.RankSource << "|" << safeName;
+            SendAddonPacket(player, oss.str());
+        }
+
+        {
+            std::ostringstream oss;
+            oss << std::fixed << std::setprecision(2)
+                << "TGT2|" << ctx.Mults.HP << "|" << ctx.Mults.Damage << "|" << ctx.Mults.Spell
+                << "|" << ctx.Mults.DoT << "|" << ctx.Mults.Armor
+                << "|" << intHp << "|" << intDmg << "|" << intSpell << "|" << intDoT
+                << "|" << intHeal << "|" << intCoreSp
+                << "|" << effGold << "|" << ctx.Mults.Gold
+                << "|" << creature->GetFloatValue(OBJECT_FIELD_SCALE_X)
+                << "|" << creature->GetMaxHealth() << "|" << static_cast<uint32>(creature->GetArmor())
+                << "|" << creature->GetUInt32Value(UNIT_FIELD_ATTACK_POWER);
+            SendAddonPacket(player, oss.str());
+        }
+    }
+
+    void SendAddonQuestGoldToast(Player* player, uint32 questId, uint32 bonusCopper)
+    {
+        if (!player || bonusCopper == 0 || !IsAddonSubscriber(player))
+            return;
+
+        bool syncOn = true;
+        {
+            std::shared_lock<std::shared_mutex> configLock(ConfigRWLock);
+            syncOn = Enable && AddonSync;
+        }
+        if (!syncOn)
+            return;
+
+        std::ostringstream oss;
+        oss << "QGOLD|" << questId << "|" << bonusCopper;
+        SendAddonPacket(player, oss.str());
+    }
+
+    void RegisterAddonSubscriber(Player* player, Creature* selectedCreature, bool targetOnly)
+    {
+        if (!player || IsLikelyBotPlayer(player))
+            return;
+
+        {
+            std::lock_guard<std::mutex> lock(AddonMutex);
+            AddonSubscribers[player->GetGUID().GetRawValue()] = player->GetGUID();
+        }
+
+        if (targetOnly)
+        {
+            SendAddonTargetSync(player, selectedCreature);
+            return;
+        }
+
+        SendAddonStateSync(player);
+        SendAddonEnvSync(player);
+        if (selectedCreature)
+            SendAddonTargetSync(player, selectedCreature);
+    }
+
+    void BroadcastAddonStateToAll()
+    {
+        std::vector<ObjectGuid> subs;
+        {
+            std::lock_guard<std::mutex> lock(AddonMutex);
+            if (AddonSubscribers.empty())
+                return;
+            subs.reserve(AddonSubscribers.size());
+            for (auto const& kv : AddonSubscribers)
+                subs.push_back(kv.second);
+        }
+
+        for (ObjectGuid const& guid : subs)
+        {
+            if (Player* p = ObjectAccessor::FindPlayer(guid))
+            {
+                if (p->IsInWorld())
+                {
+                    SendAddonStateSync(p);
+                    SendAddonEnvSync(p);
+                }
+            }
+        }
     }
 
     bool ApplyScalingToCreature(Creature* creature, bool damageOnly, bool forceVisualSync)
@@ -3477,6 +3904,11 @@ void Global_Scaling_PlayerScript::OnPlayerLogout(Player* player)
         GlobalScaleConfig::playerSentVisualRanks.erase(guid);
     }
 
+    {
+        std::lock_guard<std::mutex> addonLock(GlobalScaleConfig::AddonMutex);
+        GlobalScaleConfig::AddonSubscribers.erase(guid);
+    }
+
     if (GlobalScaleConfig::FollowPlayerTrackedGuid.load(std::memory_order_acquire) != guid)
         return;
 
@@ -3484,6 +3916,7 @@ void Global_Scaling_PlayerScript::OnPlayerLogout(Player* player)
 
     // If another configured player is currently online, seamlessly hand over tracking
     GlobalScaleConfig::TryAttachOnlineConfiguredFollowPlayer(guid);
+    GlobalScaleConfig::BroadcastAddonStateToAll();
 }
 
 void Global_Scaling_PlayerScript::OnPlayerLevelChanged(Player* player, uint8 /*oldLevel*/)
@@ -3538,6 +3971,7 @@ void Global_Scaling_PlayerScript::OnPlayerLevelChanged(Player* player, uint8 /*o
             float dist = (isDungeon || isRaid || isBattleground) ? 5000.0f : refreshDist;
             GlobalScaleConfig::RefreshCreaturesInRange(player, dist, false);
         }
+        GlobalScaleConfig::BroadcastAddonStateToAll();
         return;
     }
 
@@ -3560,10 +3994,15 @@ void Global_Scaling_PlayerScript::OnPlayerLevelChanged(Player* player, uint8 /*o
                     std::string resolvedName;
                     GlobalScaleConfig::ResolveInstanceLeaderLevel(curMap, resolvedLvl, resolvedName, true);
                     GlobalScaleConfig::RefreshCreaturesInRange(player, 5000.0f, false);
+                    GlobalScaleConfig::BroadcastAddonStateToAll();
+                    return;
                 }
             }
         }
     }
+
+    if (GlobalScaleConfig::IsAddonSubscriber(player))
+        GlobalScaleConfig::SendAddonEnvSync(player);
 }
 
 void Global_Scaling_PlayerScript::OnPlayerMapChanged(Player* player)
@@ -3578,6 +4017,9 @@ void Global_Scaling_PlayerScript::OnPlayerMapChanged(Player* player)
 
     GlobalScaleConfig::EnsureConfigLoaded();
     GlobalScaleConfig::SchedulePlayerScalingWatchdog(player);
+
+    if (GlobalScaleConfig::IsAddonSubscriber(player))
+        GlobalScaleConfig::SendAddonEnvSync(player);
 
     bool enable, affectDungeons, affectRaids, affectBattlegrounds, followEnable, followOnlyAround;
     float followRadius = 200.0f;
@@ -3752,6 +4194,8 @@ void Global_Scaling_PlayerScript::OnPlayerCompleteQuest(Player* player, Quest co
                 uint32 copper = bonusCopper % 100u;
                 ChatHandler(session).PSendSysMessage("Global Scaling: +{}g {}s {}c scaled max-level quest bonus.", gold, silver, copper);
             }
+
+            GlobalScaleConfig::SendAddonQuestGoldToast(player, quest->GetQuestId(), bonusCopper);
         }
     }
 }
@@ -3795,6 +4239,8 @@ ChatCommandTable global_scaling_commandscript::GetCommands() const
         { "update",  HandleScalingUpdateCommand,  SEC_ADMINISTRATOR, Console::No },
         { "setrank", HandleScalingSetRankCommand, SEC_ADMINISTRATOR, Console::No },
         { "follow",  HandleFollowCommand,         SEC_ADMINISTRATOR, Console::No },
+        { "sync",    HandleSyncCommand,           SEC_PLAYER,        Console::No },
+        { "set",     HandleSetCommand,            SEC_ADMINISTRATOR, Console::No },
         { "promote", promoteCommandTable }
     };
 
@@ -3829,6 +4275,7 @@ bool global_scaling_commandscript::HandleScalingToggleCommand(ChatHandler* handl
     }
 
     handler->PSendSysMessage("Global Scaling is now: {}", newState ? "ENABLED" : "DISABLED");
+    GlobalScaleConfig::BroadcastAddonStateToAll();
     return true;
 }
 
@@ -4076,6 +4523,10 @@ bool global_scaling_commandscript::HandleScalingUpdateCommand(ChatHandler* handl
     uint32 updatedCount = GlobalScaleConfig::RefreshCreaturesInRange(player, distance, true);
 
     handler->PSendSysMessage("Instantly updated {} creatures.", updatedCount);
+    GlobalScaleConfig::BroadcastAddonStateToAll();
+    if (Creature* sel = handler->getSelectedCreature())
+        if (GlobalScaleConfig::IsAddonSubscriber(player))
+            GlobalScaleConfig::SendAddonTargetSync(player, sel);
     return true;
 }
 
@@ -4116,6 +4567,9 @@ bool global_scaling_commandscript::HandleScalingSetRankCommand(ChatHandler* hand
                 GlobalScaleConfig::hasDynamicCreatureRanks.store(false, std::memory_order_release);
         }
         GlobalScaleConfig::ApplyScalingToCreature(creature, false, true);
+        if (Player* caller = handler->GetSession() ? handler->GetSession()->GetPlayer() : nullptr)
+            if (GlobalScaleConfig::IsAddonSubscriber(caller))
+                GlobalScaleConfig::SendAddonTargetSync(caller, creature);
         handler->PSendSysMessage("Dynamic rank override cleared for {} (HP: {}, Level: {}).",
             creature->GetName(), creature->GetMaxHealth(), creature->GetLevel());
         return true;
@@ -4149,6 +4603,9 @@ bool global_scaling_commandscript::HandleScalingSetRankCommand(ChatHandler* hand
     bool isDungeon = false, isRaid = false, isBattleground = false;
     GlobalScaleConfig::GetMapEnv(creature->FindMap(), isDungeon, isRaid, isBattleground);
     bool isInstance = isDungeon || isRaid;
+    if (Player* caller = handler->GetSession() ? handler->GetSession()->GetPlayer() : nullptr)
+        if (GlobalScaleConfig::IsAddonSubscriber(caller))
+            GlobalScaleConfig::SendAddonTargetSync(caller, creature);
     handler->PSendSysMessage("Forced {} to rank {} (New HP: {} | Level: {}).",
         creature->GetName(), GlobalScaleConfig::GetRankName(newRank, isInstance), creature->GetMaxHealth(), creature->GetLevel());
     return true;
@@ -4267,6 +4724,7 @@ bool global_scaling_commandscript::HandleFollowCommand(ChatHandler* handler, Opt
 
         handler->PSendSysMessage("Follow-Instance-Leader scaling is now: {} (Updated {} creatures in current instance).",
             newState ? "ON" : "OFF", updated);
+        GlobalScaleConfig::BroadcastAddonStateToAll();
         return true;
     }
 
@@ -4291,6 +4749,7 @@ bool global_scaling_commandscript::HandleFollowCommand(ChatHandler* handler, Opt
         }
 
         handler->PSendSysMessage("Follow-Player scaling is now OFF (reverted to fixed BaseLevels / Instance Leader if enabled). Updated {} nearby creatures.", updated);
+        GlobalScaleConfig::BroadcastAddonStateToAll();
         return true;
     }
 
@@ -4351,6 +4810,7 @@ bool global_scaling_commandscript::HandleFollowCommand(ChatHandler* handler, Opt
 
     handler->PSendSysMessage("Global Scaling is now following {} (Level {}). Updated {} nearby creatures.",
         targetPlayer->GetName(), targetPlayer->GetLevel(), updated);
+    GlobalScaleConfig::BroadcastAddonStateToAll();
     return true;
 }
 
@@ -4397,6 +4857,7 @@ bool global_scaling_commandscript::HandlePromoteTrashCommand(ChatHandler* handle
 
     handler->PSendSysMessage("Overworld Promote Trash -> Elite is now: {} (Updated {} nearby creatures).",
         newState ? "ON" : "OFF", updated);
+    GlobalScaleConfig::BroadcastAddonStateToAll();
     return true;
 }
 
@@ -4443,6 +4904,7 @@ bool global_scaling_commandscript::HandlePromoteEliteCommand(ChatHandler* handle
 
     handler->PSendSysMessage("Overworld Promote Elite -> Boss is now: {} (Updated {} nearby creatures).",
         newState ? "ON" : "OFF", updated);
+    GlobalScaleConfig::BroadcastAddonStateToAll();
     return true;
 }
 
@@ -4486,6 +4948,7 @@ bool global_scaling_commandscript::HandlePromoteCityCommand(ChatHandler* handler
 
     handler->PSendSysMessage("Overworld Dynamic Rank Promotion on City/Faction NPCs is now: {} (Updated {} nearby creatures).",
         newState ? "ON" : "OFF", updated);
+    GlobalScaleConfig::BroadcastAddonStateToAll();
     return true;
 }
 
@@ -4588,6 +5051,7 @@ bool global_scaling_commandscript::HandlePromoteAreaCommand(ChatHandler* handler
     uint32 updated = GlobalScaleConfig::RefreshCreaturesInRange(player, radius, true);
     handler->PSendSysMessage("Created Dynamic Overworld Zone (Map {}, Radius {:.0f} yd, Mode: {}). Updated {} creatures.",
         mapId, radius, modeLabel, updated);
+    GlobalScaleConfig::BroadcastAddonStateToAll();
     return true;
 }
 
@@ -4623,6 +5087,7 @@ bool global_scaling_commandscript::HandlePromoteClearCommand(ChatHandler* handle
 
     handler->PSendSysMessage("Cleared {} dynamic rank area(s) and disabled global Overworld promotion. Reverted {} nearby creatures.",
         clearedZones, updated);
+    GlobalScaleConfig::BroadcastAddonStateToAll();
     return true;
 }
 
@@ -4671,6 +5136,436 @@ bool global_scaling_commandscript::HandlePromoteStatusCommand(ChatHandler* handl
         }
     }
 
+    return true;
+}
+
+bool global_scaling_commandscript::HandleSyncCommand(ChatHandler* handler, Optional<std::string> subArg)
+{
+    Player* player = handler->GetSession() ? handler->GetSession()->GetPlayer() : nullptr;
+    if (!player)
+        return true;
+
+    bool targetOnly = subArg && (ToLowerCopy(*subArg) == "target");
+    Creature* selectedCreature = handler->getSelectedCreature();
+    GlobalScaleConfig::RegisterAddonSubscriber(player, selectedCreature, targetOnly);
+    return true;
+}
+
+bool global_scaling_commandscript::HandleSetCommand(ChatHandler* handler, Optional<std::string> keyArg, Optional<std::string> valArg)
+{
+    GlobalScaleConfig::EnsureConfigLoaded();
+
+    if (!keyArg)
+    {
+        handler->PSendSysMessage("Usage: .gscaling set <key> [value]");
+        handler->PSendSysMessage("Levels: owlevel, dunlevel, raidlevel, alllevels (0-255)");
+        handler->PSendSysMessage("Mults: multgen, multow, elemmelee, elemweapon, questxpmult, questgoldmult, goldmaxratio");
+        handler->PSendSysMessage("Toggles: dungeons, raids, bg, questxp, questmaxgold, questvisual, gold, visualrank, sizeow, sizemaps, sizefriendly");
+        handler->PSendSysMessage("Follow/Promote: fpow, fpdun, fpraid, fponlyaround, fpradius, fpfallback, ildun, ilraid, ilprio, prdun, prraid, prbg, prradius");
+        return true;
+    }
+
+    std::string key = ToLowerCopy(TrimCopy(*keyArg));
+    std::string valStr = valArg ? TrimCopy(*valArg) : "";
+    std::string valLower = ToLowerCopy(valStr);
+    std::string valNumStr = valStr;
+    std::replace(valNumStr.begin(), valNumStr.end(), ',', '.');
+
+    auto parseBool = [&](bool current, bool& outVal) -> bool
+    {
+        if (valLower.empty() || valLower == "toggle")
+        {
+            outVal = !current;
+            return true;
+        }
+        if (valLower == "1" || valLower == "on" || valLower == "true" || valLower == "yes")
+        {
+            outVal = true;
+            return true;
+        }
+        if (valLower == "0" || valLower == "off" || valLower == "false" || valLower == "no")
+        {
+            outVal = false;
+            return true;
+        }
+        return false;
+    };
+
+    auto parseUInt = [&](uint32 minV, uint32 maxV, uint32& outVal) -> bool
+    {
+        if (valNumStr.empty())
+            return false;
+        try
+        {
+            unsigned long parsed = std::stoul(valNumStr);
+            outVal = std::clamp<uint32>(static_cast<uint32>(parsed), minV, maxV);
+            return true;
+        }
+        catch (...) { return false; }
+    };
+
+    auto parseFloat = [&](float minV, float maxV, float& outVal) -> bool
+    {
+        if (valNumStr.empty())
+            return false;
+        try
+        {
+            float parsed = std::stof(valNumStr);
+            if (!std::isfinite(parsed))
+                return false;
+            outVal = std::clamp(parsed, minV, maxV);
+            return true;
+        }
+        catch (...) { return false; }
+    };
+
+    bool needsCreatureRefresh = false;
+    bool needsVisualSync = false;
+    bool revertAllVisuals = false;
+    bool needsQuestRefresh = false;
+    float refreshDist = 150.0f;
+    std::string msg;
+
+    {
+        std::unique_lock<std::shared_mutex> configLock(GlobalScaleConfig::ConfigRWLock);
+        refreshDist = std::max(GlobalScaleConfig::UpdateDistance, GlobalScaleConfig::FollowPlayerRadius);
+
+        if (key == "owlevel" || key == "baselevel" || key == "ow")
+        {
+            uint32 v = 80;
+            if (!parseUInt(0u, 255u, v)) { handler->PSendSysMessage("Invalid level (expected 0-255)."); return false; }
+            GlobalScaleConfig::BaseLevel = v;
+            needsCreatureRefresh = true;
+            msg = "Overworld Fixed BaseLevel set to " + std::to_string(v) + (v == 0 ? " (Native)" : "");
+        }
+        else if (key == "dunlevel" || key == "dungeonlevel" || key == "dun")
+        {
+            uint32 v = 80;
+            if (!parseUInt(0u, 255u, v)) { handler->PSendSysMessage("Invalid level (expected 0-255)."); return false; }
+            GlobalScaleConfig::DungeonBaseLevel = v;
+            needsCreatureRefresh = true;
+            msg = "Dungeon Fixed BaseLevel set to " + std::to_string(v) + (v == 0 ? " (Native)" : "");
+        }
+        else if (key == "raidlevel" || key == "raid")
+        {
+            uint32 v = 80;
+            if (!parseUInt(0u, 255u, v)) { handler->PSendSysMessage("Invalid level (expected 0-255)."); return false; }
+            GlobalScaleConfig::RaidBaseLevel = v;
+            needsCreatureRefresh = true;
+            msg = "Raid Fixed BaseLevel set to " + std::to_string(v) + (v == 0 ? " (Native)" : "");
+        }
+        else if (key == "alllevels" || key == "levels")
+        {
+            uint32 v = 80;
+            if (!parseUInt(0u, 255u, v)) { handler->PSendSysMessage("Invalid level (expected 0-255)."); return false; }
+            GlobalScaleConfig::BaseLevel = v;
+            GlobalScaleConfig::DungeonBaseLevel = v;
+            GlobalScaleConfig::RaidBaseLevel = v;
+            needsCreatureRefresh = true;
+            msg = "All Fixed BaseLevels (OW/Dungeon/Raid) set to " + std::to_string(v) + (v == 0 ? " (Native)" : "");
+        }
+        else if (key == "multgen" || key == "general")
+        {
+            float v = 1.0f;
+            if (!parseFloat(0.05f, 20.0f, v)) { handler->PSendSysMessage("Invalid multiplier (expected 0.05-20.0)."); return false; }
+            GlobalScaleConfig::MultGeneral = v;
+            needsCreatureRefresh = true;
+            std::ostringstream oss; oss << std::fixed << std::setprecision(2) << "Mult.General set to " << v << "x"; msg = oss.str();
+        }
+        else if (key == "multow" || key == "overworld")
+        {
+            float v = 1.0f;
+            if (!parseFloat(0.05f, 20.0f, v)) { handler->PSendSysMessage("Invalid multiplier (expected 0.05-20.0)."); return false; }
+            GlobalScaleConfig::MultOverworld = v;
+            needsCreatureRefresh = true;
+            std::ostringstream oss; oss << std::fixed << std::setprecision(2) << "Mult.Overworld set to " << v << "x"; msg = oss.str();
+        }
+        else if (key == "elemmelee")
+        {
+            float v = 0.38f;
+            if (!parseFloat(0.05f, 5.0f, v)) { handler->PSendSysMessage("Invalid multiplier (expected 0.05-5.0)."); return false; }
+            GlobalScaleConfig::ElementalMeleeMult = v;
+            needsCreatureRefresh = true;
+            std::ostringstream oss; oss << std::fixed << std::setprecision(2) << "ElementalMeleeMult set to " << v; msg = oss.str();
+        }
+        else if (key == "elemweapon")
+        {
+            float v = 0.38f;
+            if (!parseFloat(0.05f, 5.0f, v)) { handler->PSendSysMessage("Invalid multiplier (expected 0.05-5.0)."); return false; }
+            GlobalScaleConfig::ElementalWeaponSpellMult = v;
+            std::ostringstream oss; oss << std::fixed << std::setprecision(2) << "ElementalWeaponSpellMult set to " << v; msg = oss.str();
+        }
+        else if (key == "dungeons" || key == "affdun")
+        {
+            bool b = false;
+            if (!parseBool(GlobalScaleConfig::AffectDungeons, b)) { handler->PSendSysMessage("Expected on/off/toggle."); return false; }
+            GlobalScaleConfig::AffectDungeons = b;
+            needsCreatureRefresh = true;
+            needsVisualSync = true;
+            msg = std::string("AffectDungeons is now ") + (b ? "ON" : "OFF");
+        }
+        else if (key == "raids" || key == "affraid")
+        {
+            bool b = false;
+            if (!parseBool(GlobalScaleConfig::AffectRaids, b)) { handler->PSendSysMessage("Expected on/off/toggle."); return false; }
+            GlobalScaleConfig::AffectRaids = b;
+            needsCreatureRefresh = true;
+            needsVisualSync = true;
+            msg = std::string("AffectRaids is now ") + (b ? "ON" : "OFF");
+        }
+        else if (key == "bg" || key == "affbg")
+        {
+            bool b = false;
+            if (!parseBool(GlobalScaleConfig::AffectBattlegroundsAndArena, b)) { handler->PSendSysMessage("Expected on/off/toggle."); return false; }
+            GlobalScaleConfig::AffectBattlegroundsAndArena = b;
+            needsCreatureRefresh = true;
+            needsVisualSync = true;
+            msg = std::string("AffectBattlegroundsAndArena is now ") + (b ? "ON" : "OFF");
+        }
+        else if (key == "questxp")
+        {
+            bool b = false;
+            if (!parseBool(GlobalScaleConfig::QuestXPEnable, b)) { handler->PSendSysMessage("Expected on/off/toggle."); return false; }
+            GlobalScaleConfig::QuestXPEnable = b;
+            needsQuestRefresh = true;
+            msg = std::string("QuestXP.Enable is now ") + (b ? "ON" : "OFF");
+        }
+        else if (key == "questxpmult")
+        {
+            float v = 1.0f;
+            if (!parseFloat(0.0f, 20.0f, v)) { handler->PSendSysMessage("Invalid multiplier (expected 0.0-20.0)."); return false; }
+            GlobalScaleConfig::QuestXPMult = v;
+            std::ostringstream oss; oss << std::fixed << std::setprecision(2) << "QuestXP.Mult set to " << v << "x"; msg = oss.str();
+        }
+        else if (key == "questmaxgold")
+        {
+            bool b = false;
+            if (!parseBool(GlobalScaleConfig::QuestXPAffectMaxLevel, b)) { handler->PSendSysMessage("Expected on/off/toggle."); return false; }
+            GlobalScaleConfig::QuestXPAffectMaxLevel = b;
+            needsQuestRefresh = true;
+            msg = std::string("QuestXP.AffectMaxLevel is now ") + (b ? "ON" : "OFF");
+        }
+        else if (key == "questgoldmult")
+        {
+            float v = 1.0f;
+            if (!parseFloat(0.0f, 20.0f, v)) { handler->PSendSysMessage("Invalid multiplier (expected 0.0-20.0)."); return false; }
+            GlobalScaleConfig::QuestXPMaxLevelGoldMult = v;
+            std::ostringstream oss; oss << std::fixed << std::setprecision(2) << "QuestXP.MaxLevelGoldMult set to " << v << "x"; msg = oss.str();
+        }
+        else if (key == "questvisual")
+        {
+            bool b = false;
+            if (!parseBool(GlobalScaleConfig::QuestXPVisualLevelEnable, b)) { handler->PSendSysMessage("Expected on/off/toggle."); return false; }
+            GlobalScaleConfig::QuestXPVisualLevelEnable = b;
+            needsQuestRefresh = true;
+            msg = std::string("QuestXP.VisualLevel.Enable is now ") + (b ? "ON" : "OFF");
+        }
+        else if (key == "gold")
+        {
+            bool b = false;
+            if (!parseBool(GlobalScaleConfig::GoldEnable, b)) { handler->PSendSysMessage("Expected on/off/toggle."); return false; }
+            GlobalScaleConfig::GoldEnable = b;
+            msg = std::string("Gold.Enable (BaseGold loot money) is now ") + (b ? "ON" : "OFF");
+        }
+        else if (key == "goldmaxratio")
+        {
+            float v = 20.0f;
+            if (!parseFloat(1.0f, 100.0f, v)) { handler->PSendSysMessage("Invalid max ratio (expected 1.0-100.0)."); return false; }
+            GlobalScaleConfig::GoldMaxRatio = v;
+            needsCreatureRefresh = true;
+            std::ostringstream oss; oss << std::fixed << std::setprecision(1) << "Gold.MaxRatio set to " << v << "x"; msg = oss.str();
+        }
+        else if (key == "visualrank" || key == "portraits")
+        {
+            bool b = false;
+            if (!parseBool(GlobalScaleConfig::VisualRankUpdateEnable, b)) { handler->PSendSysMessage("Expected on/off/toggle."); return false; }
+            GlobalScaleConfig::VisualRankUpdateEnable = b;
+            needsCreatureRefresh = true;
+            needsVisualSync = b;
+            revertAllVisuals = !b;
+            msg = std::string("VisualRankUpdate.Enable is now ") + (b ? "ON" : "OFF");
+        }
+        else if (key == "sizeow")
+        {
+            bool b = false;
+            if (!parseBool(GlobalScaleConfig::SizeOverrideOverworldEnable, b)) { handler->PSendSysMessage("Expected on/off/toggle."); return false; }
+            GlobalScaleConfig::SizeOverrideOverworldEnable = b;
+            needsCreatureRefresh = true;
+            msg = std::string("SizeOverride.Overworld.Enable is now ") + (b ? "ON" : "OFF");
+        }
+        else if (key == "sizemaps")
+        {
+            bool b = false;
+            if (!parseBool(GlobalScaleConfig::SizeOverrideMapsEnable, b)) { handler->PSendSysMessage("Expected on/off/toggle."); return false; }
+            GlobalScaleConfig::SizeOverrideMapsEnable = b;
+            needsCreatureRefresh = true;
+            msg = std::string("SizeOverride.Maps.Enable is now ") + (b ? "ON" : "OFF");
+        }
+        else if (key == "sizefriendly")
+        {
+            bool b = false;
+            if (!parseBool(GlobalScaleConfig::SizeOverrideAffectFriendlyNPCs, b)) { handler->PSendSysMessage("Expected on/off/toggle."); return false; }
+            GlobalScaleConfig::SizeOverrideAffectFriendlyNPCs = b;
+            needsCreatureRefresh = true;
+            msg = std::string("SizeOverride.AffectFriendlyNPCs is now ") + (b ? "ON" : "OFF");
+        }
+        else if (key == "fpow")
+        {
+            bool b = false;
+            if (!parseBool(GlobalScaleConfig::FollowPlayerAffectOverworld, b)) { handler->PSendSysMessage("Expected on/off/toggle."); return false; }
+            GlobalScaleConfig::FollowPlayerAffectOverworld = b;
+            needsCreatureRefresh = true;
+            msg = std::string("FollowPlayer.AffectOverworld is now ") + (b ? "ON" : "OFF");
+        }
+        else if (key == "fpdun")
+        {
+            bool b = false;
+            if (!parseBool(GlobalScaleConfig::FollowPlayerAffectDungeons, b)) { handler->PSendSysMessage("Expected on/off/toggle."); return false; }
+            GlobalScaleConfig::FollowPlayerAffectDungeons = b;
+            needsCreatureRefresh = true;
+            msg = std::string("FollowPlayer.AffectDungeons is now ") + (b ? "ON" : "OFF");
+        }
+        else if (key == "fpraid")
+        {
+            bool b = false;
+            if (!parseBool(GlobalScaleConfig::FollowPlayerAffectRaids, b)) { handler->PSendSysMessage("Expected on/off/toggle."); return false; }
+            GlobalScaleConfig::FollowPlayerAffectRaids = b;
+            needsCreatureRefresh = true;
+            msg = std::string("FollowPlayer.AffectRaids is now ") + (b ? "ON" : "OFF");
+        }
+        else if (key == "fponlyaround")
+        {
+            bool b = false;
+            if (!parseBool(GlobalScaleConfig::FollowPlayerOnlyAroundPlayer, b)) { handler->PSendSysMessage("Expected on/off/toggle."); return false; }
+            GlobalScaleConfig::FollowPlayerOnlyAroundPlayer = b;
+            needsCreatureRefresh = true;
+            msg = std::string("FollowPlayer.OnlyAroundPlayer is now ") + (b ? "ON" : "OFF");
+        }
+        else if (key == "fpradius")
+        {
+            float v = 200.0f;
+            if (!parseFloat(20.0f, 1000.0f, v)) { handler->PSendSysMessage("Invalid radius (expected 20-1000)."); return false; }
+            GlobalScaleConfig::FollowPlayerRadius = v;
+            refreshDist = std::max(refreshDist, v);
+            needsCreatureRefresh = true;
+            msg = "FollowPlayer.Radius set to " + std::to_string(static_cast<uint32>(v)) + " yd";
+        }
+        else if (key == "fpfallback")
+        {
+            bool b = false;
+            if (!parseBool(GlobalScaleConfig::FollowPlayerOfflineFallback, b)) { handler->PSendSysMessage("Expected on/off/toggle."); return false; }
+            GlobalScaleConfig::FollowPlayerOfflineFallback = b;
+            needsCreatureRefresh = true;
+            msg = std::string("FollowPlayer.OfflineFallback is now ") + (b ? "Fixed BaseLevel" : "Pause Scaling");
+        }
+        else if (key == "ildun")
+        {
+            bool b = false;
+            if (!parseBool(GlobalScaleConfig::FollowInstanceLeaderAffectDungeons, b)) { handler->PSendSysMessage("Expected on/off/toggle."); return false; }
+            GlobalScaleConfig::FollowInstanceLeaderAffectDungeons = b;
+            needsCreatureRefresh = true;
+            msg = std::string("FollowInstanceLeader.AffectDungeons is now ") + (b ? "ON" : "OFF");
+        }
+        else if (key == "ilraid")
+        {
+            bool b = false;
+            if (!parseBool(GlobalScaleConfig::FollowInstanceLeaderAffectRaids, b)) { handler->PSendSysMessage("Expected on/off/toggle."); return false; }
+            GlobalScaleConfig::FollowInstanceLeaderAffectRaids = b;
+            needsCreatureRefresh = true;
+            msg = std::string("FollowInstanceLeader.AffectRaids is now ") + (b ? "ON" : "OFF");
+        }
+        else if (key == "ilprio")
+        {
+            bool b = false;
+            if (!parseBool(GlobalScaleConfig::FollowInstanceLeaderPriorityOverNamed, b)) { handler->PSendSysMessage("Expected on/off/toggle."); return false; }
+            GlobalScaleConfig::FollowInstanceLeaderPriorityOverNamed = b;
+            needsCreatureRefresh = true;
+            msg = std::string("FollowInstanceLeader.PriorityOverNamed is now ") + (b ? "Leader First" : "Named Player First");
+        }
+        else if (key == "prdun")
+        {
+            bool b = false;
+            if (!parseBool(GlobalScaleConfig::DynamicRankAffectDungeons, b)) { handler->PSendSysMessage("Expected on/off/toggle."); return false; }
+            GlobalScaleConfig::DynamicRankAffectDungeons = b;
+            needsCreatureRefresh = true;
+            needsVisualSync = true;
+            msg = std::string("DynamicRank.AffectDungeons is now ") + (b ? "ON" : "OFF");
+        }
+        else if (key == "prraid")
+        {
+            bool b = false;
+            if (!parseBool(GlobalScaleConfig::DynamicRankAffectRaids, b)) { handler->PSendSysMessage("Expected on/off/toggle."); return false; }
+            GlobalScaleConfig::DynamicRankAffectRaids = b;
+            needsCreatureRefresh = true;
+            needsVisualSync = true;
+            msg = std::string("DynamicRank.AffectRaids is now ") + (b ? "ON" : "OFF");
+        }
+        else if (key == "prbg")
+        {
+            bool b = false;
+            if (!parseBool(GlobalScaleConfig::DynamicRankAffectBattlegroundsAndArena, b)) { handler->PSendSysMessage("Expected on/off/toggle."); return false; }
+            GlobalScaleConfig::DynamicRankAffectBattlegroundsAndArena = b;
+            needsCreatureRefresh = true;
+            needsVisualSync = true;
+            msg = std::string("DynamicRank.AffectBattlegroundsAndArena is now ") + (b ? "ON" : "OFF");
+        }
+        else if (key == "prradius")
+        {
+            float v = 150.0f;
+            if (!parseFloat(10.0f, 1000.0f, v)) { handler->PSendSysMessage("Invalid radius (expected 10-1000)."); return false; }
+            GlobalScaleConfig::DynamicRankDefaultRadius = v;
+            msg = "DynamicRank.DefaultRadius set to " + std::to_string(static_cast<uint32>(v)) + " yd";
+        }
+        else
+        {
+            handler->PSendSysMessage("Unknown setting '{}'. Run '.gscaling set' with no arguments to see all keys.", key);
+            return false;
+        }
+    }
+
+    Player* player = handler->GetSession() ? handler->GetSession()->GetPlayer() : nullptr;
+
+    if (needsCreatureRefresh)
+    {
+        GlobalScaleConfig::ScalingRevision.fetch_add(1, std::memory_order_release);
+
+        if (player)
+        {
+            if (Map* map = player->FindMap())
+            {
+                if (revertAllVisuals)
+                    GlobalScaleConfig::RevertAllVisualRanksOnMap(map);
+
+                bool isDungeon = false, isRaid = false, isBattleground = false;
+                GlobalScaleConfig::GetMapEnv(map, isDungeon, isRaid, isBattleground);
+                float distance = (isDungeon || isRaid || isBattleground) ? 5000.0f : refreshDist;
+                uint32 updated = GlobalScaleConfig::RefreshCreaturesInRange(player, distance, needsVisualSync);
+                msg += " (Updated " + std::to_string(updated) + " creatures).";
+            }
+        }
+    }
+
+    if (needsQuestRefresh && player && player->PlayerTalkClass)
+    {
+        for (uint16 slot = 0; slot < MAX_QUEST_LOG_SIZE; ++slot)
+        {
+            if (uint32 questId = player->GetQuestSlotQuestId(slot))
+            {
+                if (Quest const* q = sObjectMgr->GetQuestTemplate(questId))
+                    player->PlayerTalkClass->SendQuestQueryResponse(q);
+            }
+        }
+    }
+
+    handler->PSendSysMessage("Global Scaling: {}", msg);
+    GlobalScaleConfig::BroadcastAddonStateToAll();
+
+    if (player)
+    {
+        if (Creature* sel = handler->getSelectedCreature())
+            if (GlobalScaleConfig::IsAddonSubscriber(player))
+                GlobalScaleConfig::SendAddonTargetSync(player, sel);
+    }
     return true;
 }
 

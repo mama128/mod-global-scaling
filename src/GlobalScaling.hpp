@@ -104,6 +104,8 @@ public:
     static bool HandlePromoteAreaCommand(ChatHandler* handler, Optional<float> radiusArg, Optional<std::string> modeArg);
     static bool HandlePromoteClearCommand(ChatHandler* handler);
     static bool HandlePromoteStatusCommand(ChatHandler* handler);
+    static bool HandleSyncCommand(ChatHandler* handler, Optional<std::string> subArg);
+    static bool HandleSetCommand(ChatHandler* handler, Optional<std::string> keyArg, Optional<std::string> valArg);
 };
 
 class Global_Scaling_UnitScript : public UnitScript

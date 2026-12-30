@@ -381,6 +381,18 @@ GlobalScaling.Overworld.DynamicRank.PromoteEliteToBoss = 1
 GlobalScaling.Overworld.DynamicRank.DefaultRadius = 150.0
 GlobalScaling.VisualRankUpdate.Enable = 1
 
+#
+#    GlobalScaling.AddonSync
+#        Description: Enables silent CHAT_MSG_ADDON synchronization (prefix "GSC") for the
+#                     optional GlobalScalingUI companion client addon.
+#                     Strictly targets subscribed human players ('.gscaling sync');
+#                     zero packets are sent to Playerbots.
+#        Default:     1 - (Enabled)
+#                     0 - (Disabled)
+#
+
+GlobalScaling.AddonSync = 1
+
 # ==============================================================================
 # SPELL / HEAL / DOT EXPONENTS (CREATUREBASESTATS ENGINE)
 # Note: HP, Mana, Melee/Ranged Damage, and Armor now scale directly from

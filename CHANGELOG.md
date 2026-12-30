@@ -4,6 +4,31 @@ All notable changes to **`mod-global-scaling`** are documented in this file.
 
 ---
 
+## [2.2.0] - 2026-12-30
+
+### Added
+- **Companion WoW 3.3.5a Client Addon (`addons/GlobalScalingUI/`):**
+  - **5-Tab Control Panel (`/gscale` or `/gscaling`, avoiding conflict with GearScore `/gs`):**
+    - **Overview:** Live module status, active zone & effective base level/source (`Fixed`, `Follow`, `Leader`), fixed base levels, global/overworld/elemental multipliers, `QuestXP` & `BaseGold` states, portrait/size flags, full 1-click `FollowPlayer` & `FollowInstanceLeader` controls (`Follow Me`, `Follow Off`, `Leader ON/OFF`, custom player input + `Use Target`, plus live `FP OW / Dun / Raid / Around / Offline Fallback / Priority / Radius` controls), and quick actions (`Toggle ON/OFF`, `Update Nearby`, `Toggle HUD`, `Chat Info`, `Resync Now`, `.reload config`).
+    - **Config (Live RAM Tuning — `/gscale config`):** Real-time admin tuning directly in server memory with zero `.conf` edits — adjust Fixed Base Levels (`OW`, `Dungeon`, `Raid`, plus `All: 0 (Native) / Lv 60 / Lv 70 / Lv 80` presets), Difficulty & Elemental Multipliers (`Mult.General` & `Mult.Overworld` with `-`/`+` steppers and `0.5x`–`2.0x` presets, `ElementalMeleeMult`, `ElementalWeaponSpellMult`), Environments & Visuals (`Dungeons`, `Raids`, `BG/Arena`, `Portraits`, `Size OW`, `Size Maps`, `Friendly Size`), and Rewards (`QuestXP`, `MaxGold`, `Quest Visual`, `QXP Mult`, `MaxGold Mult`, `BaseGold`, `Gold MaxRatio`), plus a 1-click **Restore `.conf`** button (`.reload config`).
+    - **Target Inspector & SetRank (`/gscale target`):** Real-time creature inspector (Master/Difficulty Entry, Environment, Native → Live level, Native → Effective rank & rank source, Config multipliers, Intrinsic `CreatureBaseStats` ratios, Effective Loot Gold multiplier, visual scale, and live HP/Armor/AP) paired with 1-click `.gscaling setrank` buttons (`Normal`, `Elite`, `MiniBoss`, `Skull Boss`, `Rare`, `Reset Native`).
+    - **Dynamic Rank Promotion Builder (`/gscale promote`):** Live toggles for global Overworld promotion (`Trash>Elite`, `Elite>Boss`, `City NPCs`) and map scopes (`In Dun`, `In Raid`, `In BG`), custom-radius/mode area creator (`Create Area Here`), active promoted area list with `[This Map]` indicator, and 1-click `Clear All & Revert`.
+    - **Options:** Individual display/behavior toggles, `/gscale demo` HUD & toast preview, and `Reset Window Positions`.
+  - **Movable Floating Status HUD (`/gscale hud`) & Draggable Minimap Button:** Live compact overlay with quick `Panel` / `Update` / `Area +` (`Clear`) buttons, plus a draggable Minimap icon (`195°` default angle to sit cleanly alongside `GlobalScalingLootUI`) with a right-click quick action menu (including direct `Open Live Config`).
+  - **Creature Tooltips, Zone Entry Banners, Quest Gold Toasts & Blizzard `Interface → AddOns` Panel:** Adds `[GS]` lines to creature tooltips, discreet Dungeon/Raid entry banners, clickable toasts on scaled max-level quest gold bonuses (`QuestXP.AffectMaxLevel = 1`), and native integration under **Interface → AddOns → Global Scaling**.
+- **Server-Side Live RAM Tuning Command (`.gscaling set <key> [value]` — Administrator):**
+  - Allows instant in-memory modification of Fixed Base Levels (`owlevel`, `dunlevel`, `raidlevel`, `alllevels`), Multipliers (`multgen`, `multow`, `elemmelee`, `elemweapon`, `questxpmult`, `questgoldmult`, `goldmaxratio`), Toggles (`dungeons`, `raids`, `bg`, `questxp`, `questmaxgold`, `questvisual`, `gold`, `visualrank`, `sizeow`, `sizemaps`, `sizefriendly`), and Follow/Promote scopes (`fpow`, `fpdun`, `fpraid`, `fponlyaround`, `fpradius`, `fpfallback`, `ildun`, `ilraid`, `ilprio`, `prdun`, `prraid`, `prbg`, `prradius`) with automatic creature/instance/quest-log refreshes and zero `.conf` writes.
+- **Server-Side Silent Addon Sync Protocol (`CHAT_MSG_ADDON`, prefix `GSC`):**
+  - Added `.gscaling sync [target]` (Player permission) and `GlobalScaling.AddonSync` config toggle (default `1`) — strictly targets subscribed human players with **zero packets sent to Playerbots** and zero SQL/MPQ modifications.
+  - Automatically broadcasts live state updates to subscribed addon users on `.reload config`, `.gscaling set`, `.gscaling toggle`, `.gscaling update`, `.gscaling follow`, `.gscaling promote *`, tracked player logout, and level-up events, plus live target updates on `.gscaling setrank` and `QGOLD` notifications in `OnPlayerCompleteQuest`.
+
+### Upgrading from v2.1.x
+- Pull the updated `src/GlobalScaling.hpp` and `src/GlobalScaling.cpp` and recompile `worldserver`.
+- Optionally add `GlobalScaling.AddonSync = 1` to your active `configs/modules/mod_global_scaling.conf` (defaults to `1` if omitted).
+- Copy `addons/GlobalScalingUI/` into `<WoW_3.3.5a>/Interface/AddOns/GlobalScalingUI/` and enable **Global Scaling UI** on the character select screen.
+
+---
+
 ## [2.1.4] - 2026-12-23
 
 ### Fixed
@@ -16,7 +41,6 @@ All notable changes to **`mod-global-scaling`** are documented in this file.
 ---
 
 ## [2.1.3] - 2026-12-17
-
 
 ### Added
 - `GlobalScaling.AffectBattlegroundsAndArena` (default `0`) to optionally enable or keep scaling disabled inside Battlegrounds and Arenas.
@@ -49,7 +73,6 @@ All notable changes to **`mod-global-scaling`** are documented in this file.
 - **Periodic Check Re-Arming:** `RefreshCreaturesInRange` now re-arms `SchedulePeriodicCheck` after applying scaling, keeping periodic monitoring active after `.gscaling update`, map transitions, and live config/command refreshes.
 - **Combat & Aura-Safe Visual Scale Handling:** Prevented `SchedulePeriodicCheck` and `ApplyScalingToCreature` from overwriting `OBJECT_FIELD_SCALE_X` during combat, on creatures without a `SizeOverride`, or while `SPELL_AURA_MOD_SCALE`, `SPELL_AURA_TRANSFORM`, or `SPELL_AURA_MOD_SHAPESHIFT` auras are active—fixing size rubber-banding on phase/buff bosses such as *Halazzi* and *Hex Lord Malacrass*.
 - **Heal & HoT `RealPointsPerLevel` Anti-Double-Dipping:** Extended proportional core `RealPointsPerLevel` inflation stripping (`nativeHeal / scaledHeal`) to `ModifyHealReceived` for direct heals (`SPELL_EFFECT_HEAL`), HoTs (`SPELL_AURA_PERIODIC_HEAL`), and hybrid direct + HoT spells (e.g., *Regrowth*), achieving parity with `ModifySpellDamageTaken` and `ModifyPeriodicDamageAurasTick`.
-
 
 ---
 
