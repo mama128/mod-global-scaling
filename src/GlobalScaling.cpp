@@ -1929,6 +1929,17 @@ namespace GlobalScaleConfig
         return false;
     }
 
+    bool IsExternalCustomSummon(Creature const* creature)
+    {
+        if (!creature)
+            return false;
+
+        // Preserve custom visual scales on companion-spawned TempSummons (e.g. mod-global-scaling-objectives)
+        // flagged with UNIT_FLAG_IMMUNE_TO_NPC (0x00000200).
+        return creature->IsSummon() &&
+               ((creature->GetUInt32Value(UNIT_FIELD_FLAGS) & 0x00000200u) != 0);
+    }
+
     // Prevents placeholder low-level triggers/hazards (e.g., Lv 1 boss vortices/traps) in higher-level
     // encounters from scaling spells from a Lv 5 baseline while casting dungeon/raid-level spells.
     void ResolveEffectiveNativeBaseline(Creature* creature, CreatureTemplate const* cInfo, Map const* map, bool isTrigger, bool isDungeon, bool isRaid, uint32 spawnLevel, uint32& outNativeLevel, uint32& outNativeExp)
@@ -2656,6 +2667,7 @@ namespace GlobalScaleConfig
         bool followInstLeaderPriority = true;
 
         bool hasCustomBaseLevel = false;
+        bool skipSizeOverride = IsExternalCustomSummon(creature);
 
         {
             std::shared_lock<std::shared_mutex> configLock(ConfigRWLock);
@@ -2702,7 +2714,7 @@ namespace GlobalScaleConfig
                 }
 
                 bool isTrigger = (ctx.EffectiveRank == RANK_TRIGGER) || creature->IsTrigger() || ((cInfo->flags_extra & 0x00000080) != 0);
-                if (isEligible && !damageOnly && !isTrigger)
+                if (isEligible && !damageOnly && !isTrigger && !skipSizeOverride)
                 {
                     auto itSizeCreature = SizeOverrideCreatures.find(masterEntry);
                     if (itSizeCreature == SizeOverrideCreatures.end() && cInfo->Entry != masterEntry)
@@ -2847,7 +2859,7 @@ namespace GlobalScaleConfig
                     bool hasResidualScaling = wasPreviouslyScaledByMod &&
                         ((creature->GetLevel() != itBase->second.SpawnLevel) ||
                          (creature->GetMaxHealth() != itBase->second.OriginalMaxHealth) ||
-                         (std::abs(creature->GetFloatValue(OBJECT_FIELD_SCALE_X) - itBase->second.OriginalScale) > 0.001f));
+                         (!skipSizeOverride && std::abs(creature->GetFloatValue(OBJECT_FIELD_SCALE_X) - itBase->second.OriginalScale) > 0.001f));
 
                     if (wasTrackedScaled || hasResidualScaling)
                     {
@@ -2898,7 +2910,7 @@ namespace GlobalScaleConfig
                 for (int i = 0; i < 6; ++i)
                     creature->SetUInt32Value(UNIT_FIELD_RESISTANCES + 1 + i, baseStats.OriginalResistances[i]);
 
-                if (baseStats.OriginalScale > 0.05f)
+                if (!skipSizeOverride && baseStats.OriginalScale > 0.05f)
                     creature->SetObjectScale(baseStats.OriginalScale);
                 {
                     std::unique_lock<std::shared_mutex> lock(CacheMutex);
@@ -3160,24 +3172,27 @@ namespace GlobalScaleConfig
 
         if (!damageOnly && !isTrigger)
         {
-            float baseTargetScale = baseStats.OriginalScale * scaleMult;
-            if (baseTargetScale > 0.05f)
+            if (!skipSizeOverride)
             {
-                float prevScaledScale = baseStats.ScaledScale;
-                bool hasTransformAura = creature->HasAuraType(SPELL_AURA_TRANSFORM) ||
-                                        creature->HasAuraType(SPELL_AURA_MOD_SHAPESHIFT);
-                bool isHiddenOrEvading = creature->IsInEvadeMode() || creature->GetDisplayId() == 11686;
-                bool hasActiveOrPreviousSizeOverride = (std::abs(scaleMult - 1.0f) > 0.0001f) ||
-                                                       (std::abs(prevScaledScale - baseStats.OriginalScale) > 0.0001f);
-
-                baseStats.ScaledScale = baseTargetScale;
-
-                if (hasActiveOrPreviousSizeOverride && !hasTransformAura && !isHiddenOrEvading)
+                float baseTargetScale = baseStats.OriginalScale * scaleMult;
+                if (baseTargetScale > 0.05f)
                 {
-                    float effectiveTargetScale = ComputeEffectiveTargetScale(creature, baseTargetScale);
-                    if (std::abs(creature->GetFloatValue(OBJECT_FIELD_SCALE_X) - effectiveTargetScale) > 0.001f)
+                    float prevScaledScale = baseStats.ScaledScale;
+                    bool hasTransformAura = creature->HasAuraType(SPELL_AURA_TRANSFORM) ||
+                                            creature->HasAuraType(SPELL_AURA_MOD_SHAPESHIFT);
+                    bool isHiddenOrEvading = creature->IsInEvadeMode() || creature->GetDisplayId() == 11686;
+                    bool hasActiveOrPreviousSizeOverride = (std::abs(scaleMult - 1.0f) > 0.0001f) ||
+                                                           (std::abs(prevScaledScale - baseStats.OriginalScale) > 0.0001f);
+
+                    baseStats.ScaledScale = baseTargetScale;
+
+                    if (hasActiveOrPreviousSizeOverride && !hasTransformAura && !isHiddenOrEvading)
                     {
-                        creature->SetObjectScale(effectiveTargetScale);
+                        float effectiveTargetScale = ComputeEffectiveTargetScale(creature, baseTargetScale);
+                        if (std::abs(creature->GetFloatValue(OBJECT_FIELD_SCALE_X) - effectiveTargetScale) > 0.001f)
+                        {
+                            creature->SetObjectScale(effectiveTargetScale);
+                        }
                     }
                 }
             }
@@ -3420,6 +3435,7 @@ namespace GlobalScaleConfig
                         bool hasSizeOverride = (cachedScaledScale > 0.05f) && (std::abs(cachedScaledScale - cachedOriginalScale) > 0.001f);
                         if (!creature->IsTrigger() &&
                             !IsPlayerOwnedOrControlled(creature) &&
+                            !IsExternalCustomSummon(creature) &&
                             !creature->IsInEvadeMode() &&
                             creature->GetDisplayId() != 11686 &&
                             hasSizeOverride &&

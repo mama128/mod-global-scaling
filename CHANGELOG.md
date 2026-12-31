@@ -4,6 +4,13 @@ All notable changes to **`mod-global-scaling`** are documented in this file.
 
 ---
 
+## [2.2.1] - 2026-12-31
+
+### Fixed
+- **Visual Size Override Compatibility (`mod-global-scaling-objectives`):** Added `IsExternalCustomSummon` (`creature->IsSummon()` + `UNIT_FLAG_IMMUNE_TO_NPC` `0x200`) to skip `SizeOverride.*` scale multipliers and scale reverts on companion-spawned `TempSummon` Wanted Bounties, Councils, and Escorts across `ApplyScalingToCreature` and `SchedulePeriodicCheck`. Custom `.ini` model scales are preserved while full level, health, damage, and spell scaling remain active.
+
+---
+
 ## [2.2.0] - 2026-12-30
 
 ### Added
