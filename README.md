@@ -532,3 +532,15 @@ To keep `mod-global-scaling` strictly **in-memory, plug-and-play, and zero-datab
 
 ### Disclaimer: How much of this module was AI made?
 I'm not gonna beat around the bush—98–99% was AI-made. I mostly did corrections, added features here and there, prompted my numerous ideas, and spent weeks testing every aspect of the game I came across before putting it online. A friend IRL enjoys this mod, so I decided to share it, knowing many won't accept something this AI-made.
+
+---
+
+## Compatibility & License
+
+- **Core:** AzerothCore WotLK 3.3.5a (build `12340`)
+- **Footprint:** 100% RAM-only — zero core patches, zero SQL writes, zero client DBC/MPQ edits (fully reversible via `.reload config`)
+- **Client Addon:** Optional `GlobalScalingUI` (`CHAT_MSG_ADDON`, prefix `GSC`, zero packets sent to Playerbots); 100% functional server-side without the addon
+- **Compatible Modules & Playstyles:**
+  - Full ecosystem synergy (zero hard C++ dependencies): [`mod-global-scaling-loot`](https://github.com/mama128/mod-global-scaling-loot), [`mod-global-scaling-objectives`](https://github.com/mama128/mod-global-scaling-objectives), [`mod-epic-bosses`](https://github.com/mama128/mod-epic-bosses), and [`mod-class-balancing`](https://github.com/mama128/mod-class-balancing)
+  - `mod-playerbots`, solo play, leveling progression (`FollowPlayer` / `FollowInstanceLeader`), and endgame group/raid play
+- **License:** [GNU AGPL v3](https://www.gnu.org/licenses/agpl-3.0.en.html)
