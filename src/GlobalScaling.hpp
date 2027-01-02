@@ -106,6 +106,14 @@ public:
     static bool HandlePromoteStatusCommand(ChatHandler* handler);
     static bool HandleSyncCommand(ChatHandler* handler, Optional<std::string> subArg);
     static bool HandleSetCommand(ChatHandler* handler, Optional<std::string> keyArg, Optional<std::string> valArg);
+    static bool HandlePresetCommand(ChatHandler* handler, Optional<std::string> presetArg);
+    static bool HandleSizeOverworldCommand(ChatHandler* handler, Optional<std::string> mapArg, Optional<float> trashArg, Optional<float> eliteArg, Optional<float> rareEliteArg, Optional<float> rareArg, Optional<float> bossArg);
+    static bool HandleSizeMapCommand(ChatHandler* handler, Optional<float> trashArg, Optional<float> bossArg);
+    static bool HandleSizeTargetCommand(ChatHandler* handler, Optional<std::string> scaleArg);
+    static bool HandleSizePresetCommand(ChatHandler* handler, Optional<std::string> presetArg);
+    static bool HandleTargetExcludeCommand(ChatHandler* handler, Optional<std::string> stateArg);
+    static bool HandleTargetForceBossCommand(ChatHandler* handler, Optional<std::string> stateArg);
+    static bool HandleTargetCustomCommand(ChatHandler* handler, Optional<std::string> baseLvlOrClearArg, Optional<float> hpArg, Optional<float> dmgArg, Optional<float> spellArg);
 };
 
 class Global_Scaling_UnitScript : public UnitScript

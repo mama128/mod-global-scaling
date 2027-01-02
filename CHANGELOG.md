@@ -4,6 +4,37 @@ All notable changes to **`mod-global-scaling`** are documented in this file.
 
 ---
 
+## [2.3.0] - 2027-01-02 — Independent Global Stat Multipliers, Visual Sizes Studio, Live Rank/Expansion/Target Tuning & 7-Tab `GlobalScalingUI`
+
+### Added
+- **Independent Global Stat Multipliers (`GlobalScaling.Mult.HP`, `Mult.Damage`, `Mult.Spell` — default `1.0`):**
+  - Allows tuning enemy Health, Melee Damage, and Spells/DoTs/Heals independently on top of `Mult.General` across Overworld, Dungeons, Raids, and `CustomCreatures` without editing hundreds of per-instance lines.
+- **1-Click Playstyle Presets (`.gscaling preset <name>`):**
+  - Added 6 instant RAM-only playstyle presets: `solo_leveling` (Follow Me + QuestXP + Loot Gold + `0.75x HP` / `0.85x Dmg & Spell`), `solo_endgame` (Lv 80 + `0.60x HP` / `0.75x Dmg & Spell`), `group80` (standard `1.0x` Lv 80 baseline), `leader` (Follow Instance Leader + QuestXP + `1.0x`), `hardcore` (Lv 80 + `1.50x HP` / `1.35x Dmg & Spell`), and `blizzlike` (Native Lv `0` + `1.0x`).
+- **Complete Live Visual Size Commands (`.gscaling size`):**
+  - `.gscaling size ow <0|1|530|571|all> <trash> [elite] [rareElite] [rare] [boss]` — edits Overworld 5-rank sizes live in RAM.
+  - `.gscaling size map <trashScale> [bossScale]` — edits current Dungeon/Raid map sizes live in RAM.
+  - `.gscaling size target <scale|clear>` — edits per-entry `SizeOverride.Creatures` live in RAM.
+  - `.gscaling size preset <blizzlike|heroic|epic|titanic|compact>` — applies instant visual size presets across all 4 continents and the current instance.
+- **Live Rank, Expansion, Map & Target Overrides (`.gscaling set` & `.gscaling target`):**
+  - Added `.gscaling set` keys for `multhp`, `multdmg`, `multspell`, `excludemap` (toggle current Map ID in `ExcludedMaps`), Overworld rank multipliers (`ow0..3hp/dmg/spell`), current Instance rank multipliers (`inst0..3hp/dmg/spell`), Expansion multipliers (`exp0..2hp/dmg/spell`), and Expansion spell/heal/DoT exponents (`exp0..2spexp`).
+  - Added `.gscaling target exclude [on|off]`, `.gscaling target forceboss [on|off]`, and `.gscaling target custom <baseLvl|clear> [hp] [dmg] [spell]` to test exclusions, boss promotions, and `CustomCreatures` entries live in RAM.
+- **Overhauled 7-Tab `GlobalScalingUI` v2.3.0 (`540 × 560` — Zero Contractions, Zero Overflow):**
+  - **`Overview`:** Live summary card, 6 one-click **Playstyle Presets** with tooltips, full `FollowPlayer` & `FollowInstanceLeader` controls, and **`Exclude This Map`** toggle.
+  - **`Scaling` (`/gscale config`):** Fixed base levels (`Overworld / Dungeon / Raid` + presets), alternating shaded table for all 5 global multipliers (`General`, `Overworld Only`, `Enemy Health`, `Enemy Melee Damage`, `Enemy Spells & DoTs`) with `- / + / Apply` & `0.5x–2x` presets, elemental compensation, environment/portrait toggles, and Quest XP / Corpse Loot Gold tuning.
+  - **`Tuning` (`/gscale tuning`):** Dedicated live table to edit **Overworld Ranks** OR **Current Instance Ranks** (`Health / Damage / Spell & DoT`) plus **Expansion Multipliers & Spell Exponents** (`Vanilla`, `Burning Crusade`, `Wrath`).
+  - **`Sizes` (`/gscale sizes`):** Dedicated Visual Size Overrides Studio (toggles, 5 Size Presets, 5-Rank Overworld Continent editor, Current Map editor, and Selected Creature Size Override with `0.5x–3.0x` pills).
+  - **`Target` (`/gscale target`):** Real-time Target Inspector (now showing `Force Boss`, `Size Override`, and `CustomCreature` state via `TGT3`), `.gscaling setrank`, `Exclude Creature`, `Force Boss`, and live `CustomCreature` editor.
+  - **`Promote` (`/gscale promote`):** Full-name toggles, 3 quick scenario buttons (`Overworld Dungeon`, `Overworld Raid`, `Elites -> Bosses`), custom area builder, and active area list.
+  - **`Options` & Enlarged Floating HUD (`276 × 120`):** Added direct **`Sizes`** button on the HUD and expanded Minimap right-click menu.
+
+### Fixed & Improved
+- **Portable SFINAE Playerbot Detection (`IsBotSessionSafe`):** Upgraded `IsLikelyBotPlayer()` to detect `IsHeadless()` / `IsBot()` across AzerothCore / `mod-playerbots` forks and skipped Playerbots in `SyncVisualRankToNearbyPlayers`, `RevertAllVisualRanksOnMap`, and Quest Log visual refreshes.
+- **MSVC `C1061`-Proof `HandleSetCommand`:** Refactored the `.gscaling set` dispatcher into flat lookup tables (`boolOpts`, `uintOpts`, `floatOpts`) for clean compilation across all Visual Studio toolsets.
+- **Expanded Addon Protocol (`GSC`):** Added `STATEX`, `SIZES`, `OWRANKS`, `INSTRANKS`, and `TGT3` sync packets strictly for subscribed human players.
+
+---
+
 ## [2.2.1] - 2026-12-31
 
 ### Fixed

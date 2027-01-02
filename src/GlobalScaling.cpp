@@ -17,6 +17,7 @@
 #include <utility>
 #include <atomic>
 #include <iomanip>
+#include <type_traits>
 #include "GridNotifiers.h"
 #include "GridNotifiersImpl.h"
 #include "Cell.h"
@@ -112,6 +113,28 @@ namespace
         return std::max<uint32>(1u, static_cast<uint32>(scaled));
     }
 
+    template <typename T, typename = void>
+    struct HasSessionIsHeadless : std::false_type {};
+    template <typename T>
+    struct HasSessionIsHeadless<T, std::void_t<decltype(std::declval<T*>()->IsHeadless())>> : std::true_type {};
+
+    template <typename T, typename = void>
+    struct HasSessionIsBot : std::false_type {};
+    template <typename T>
+    struct HasSessionIsBot<T, std::void_t<decltype(std::declval<T*>()->IsBot())>> : std::true_type {};
+
+    template <typename SessionT>
+    bool IsBotSessionSafe(SessionT* session)
+    {
+        if constexpr (HasSessionIsHeadless<SessionT>::value)
+            if (session->IsHeadless())
+                return true;
+        if constexpr (HasSessionIsBot<SessionT>::value)
+            if (session->IsBot())
+                return true;
+        return false;
+    }
+
     bool IsLikelyBotPlayer(Player const* player)
     {
         if (!player)
@@ -119,8 +142,10 @@ namespace
         WorldSession* session = const_cast<WorldSession*>(player->GetSession());
         if (!session)
             return true;
+        if (IsBotSessionSafe(session))
+            return true;
         std::string const& addr = session->GetRemoteAddress();
-        if (addr.empty() || addr == "0.0.0.0" || addr == "<none>" || addr == "none")
+        if (addr.empty() || addr == "0.0.0.0" || addr == "<none>" || addr == "none" || addr == "<bot>" || addr == "Bot")
             return true;
         return false;
     }
@@ -300,6 +325,7 @@ namespace GlobalScaleConfig
     std::unordered_map<uint64, std::unordered_map<uint32, uint64>> playerSentVisualRanks;
 
     float MultGeneral = 1.0f, MultOverworld = 1.0f;
+    float MultHP = 1.0f, MultDamage = 1.0f, MultSpell = 1.0f;
     float ElementalMeleeMult = 0.38f;
     float ElementalWeaponSpellMult = 0.38f;
 
@@ -1217,7 +1243,7 @@ namespace GlobalScaleConfig
         for (Map::PlayerList::const_iterator itr = players.begin(); itr != players.end(); ++itr)
         {
             Player* player = itr->GetSource();
-            if (!player || !player->IsInWorld())
+            if (!player || !player->IsInWorld() || IsLikelyBotPlayer(player))
                 continue;
 
             WorldSession* session = player->GetSession();
@@ -1287,7 +1313,7 @@ namespace GlobalScaleConfig
         for (Map::PlayerList::const_iterator itr = players.begin(); itr != players.end(); ++itr)
         {
             Player* player = itr->GetSource();
-            if (!player || !player->IsInWorld())
+            if (!player || !player->IsInWorld() || IsLikelyBotPlayer(player))
                 continue;
 
             WorldSession* session = player->GetSession();
@@ -1635,6 +1661,9 @@ namespace GlobalScaleConfig
 
             MultGeneral = sConfigMgr->GetOption<float>("GlobalScaling.Mult.General", 1.0f);
             MultOverworld = sConfigMgr->GetOption<float>("GlobalScaling.Mult.Overworld", 1.0f);
+            MultHP = std::clamp(sConfigMgr->GetOption<float>("GlobalScaling.Mult.HP", 1.0f), 0.05f, 20.0f);
+            MultDamage = std::clamp(sConfigMgr->GetOption<float>("GlobalScaling.Mult.Damage", 1.0f), 0.05f, 20.0f);
+            MultSpell = std::clamp(sConfigMgr->GetOption<float>("GlobalScaling.Mult.Spell", 1.0f), 0.05f, 20.0f);
             ElementalMeleeMult = sConfigMgr->GetOption<float>("GlobalScaling.ElementalMeleeMult", 0.38f);
             ElementalWeaponSpellMult = sConfigMgr->GetOption<float>("GlobalScaling.ElementalWeaponSpellMult", 0.38f);
 
@@ -2044,15 +2073,15 @@ namespace GlobalScaleConfig
 
         if (itCreature != CustomCreatures.end())
         {
-            ctx.Mults.HP         = MultGeneral * itCreature->second.Stats.HP;
-            ctx.Mults.Mana       = MultGeneral * itCreature->second.Stats.Mana;
-            ctx.Mults.Damage     = MultGeneral * itCreature->second.Stats.Damage;
-            ctx.Mults.Spell      = MultGeneral * itCreature->second.Stats.Spell;
-            ctx.Mults.Armor      = MultGeneral * itCreature->second.Stats.Armor;
-            ctx.Mults.Resistance = MultGeneral * itCreature->second.Stats.Resistance;
-            ctx.Mults.Gold       = MultGeneral * itCreature->second.Stats.Gold;
-            ctx.Mults.DoT        = MultGeneral * itCreature->second.Stats.DoT;
-            ctx.Mults.Heal       = MultGeneral * itCreature->second.Stats.Heal;
+            ctx.Mults.HP         = MultGeneral * MultHP     * itCreature->second.Stats.HP;
+            ctx.Mults.Mana       = MultGeneral              * itCreature->second.Stats.Mana;
+            ctx.Mults.Damage     = MultGeneral * MultDamage * itCreature->second.Stats.Damage;
+            ctx.Mults.Spell      = MultGeneral * MultSpell  * itCreature->second.Stats.Spell;
+            ctx.Mults.Armor      = MultGeneral              * itCreature->second.Stats.Armor;
+            ctx.Mults.Resistance = MultGeneral              * itCreature->second.Stats.Resistance;
+            ctx.Mults.Gold       = MultGeneral              * itCreature->second.Stats.Gold;
+            ctx.Mults.DoT        = MultGeneral * MultSpell  * itCreature->second.Stats.DoT;
+            ctx.Mults.Heal       = MultGeneral * MultSpell  * itCreature->second.Stats.Heal;
             ctx.Rank = { 0, { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f } };
             ctx.RankSource = "CustomCreatures";
             return ctx;
@@ -2181,15 +2210,15 @@ namespace GlobalScaleConfig
                     default:              ctx.Rank = itMap->second.Trash;        break;
                 }
 
-                ctx.Mults.HP         = MultGeneral * ctx.Rank.Stats.HP;
-                ctx.Mults.Mana       = MultGeneral * ctx.Rank.Stats.Mana;
-                ctx.Mults.Damage     = MultGeneral * ctx.Rank.Stats.Damage;
-                ctx.Mults.Spell      = MultGeneral * ctx.Rank.Stats.Spell;
+                ctx.Mults.HP         = MultGeneral * MultHP     * ctx.Rank.Stats.HP;
+                ctx.Mults.Mana       = MultGeneral              * ctx.Rank.Stats.Mana;
+                ctx.Mults.Damage     = MultGeneral * MultDamage * ctx.Rank.Stats.Damage;
+                ctx.Mults.Spell      = MultGeneral * MultSpell  * ctx.Rank.Stats.Spell;
                 ctx.Mults.Armor      = ctx.Rank.Stats.Armor;
                 ctx.Mults.Resistance = ctx.Rank.Stats.Resistance;
-                ctx.Mults.Gold       = MultGeneral * ctx.Rank.Stats.Gold;
-                ctx.Mults.DoT        = MultGeneral * ctx.Rank.Stats.DoT;
-                ctx.Mults.Heal       = MultGeneral * ctx.Rank.Stats.Heal;
+                ctx.Mults.Gold       = MultGeneral              * ctx.Rank.Stats.Gold;
+                ctx.Mults.DoT        = MultGeneral * MultSpell  * ctx.Rank.Stats.DoT;
+                ctx.Mults.Heal       = MultGeneral * MultSpell  * ctx.Rank.Stats.Heal;
 
                 return ctx;
             }
@@ -2201,15 +2230,15 @@ namespace GlobalScaleConfig
         uint8 owRankIdx = ctx.EffectiveRank <= RANK_TRIGGER ? ctx.EffectiveRank : RANK_NORMAL;
         ctx.Rank = OverworldRanks[owRankIdx];
 
-        ctx.Mults.HP         = MultGeneral * MultOverworld * ExpansionMult[ctx.Expansion].HP         * ctx.Rank.Stats.HP;
-        ctx.Mults.Mana       = MultGeneral * MultOverworld * ExpansionMult[ctx.Expansion].Mana       * ctx.Rank.Stats.Mana;
-        ctx.Mults.Damage     = MultGeneral * MultOverworld * ExpansionMult[ctx.Expansion].Damage     * ctx.Rank.Stats.Damage;
-        ctx.Mults.Spell      = MultGeneral * MultOverworld * ExpansionMult[ctx.Expansion].Spell      * ctx.Rank.Stats.Spell;
+        ctx.Mults.HP         = MultGeneral * MultOverworld * MultHP     * ExpansionMult[ctx.Expansion].HP         * ctx.Rank.Stats.HP;
+        ctx.Mults.Mana       = MultGeneral * MultOverworld              * ExpansionMult[ctx.Expansion].Mana       * ctx.Rank.Stats.Mana;
+        ctx.Mults.Damage     = MultGeneral * MultOverworld * MultDamage * ExpansionMult[ctx.Expansion].Damage     * ctx.Rank.Stats.Damage;
+        ctx.Mults.Spell      = MultGeneral * MultOverworld * MultSpell  * ExpansionMult[ctx.Expansion].Spell      * ctx.Rank.Stats.Spell;
         ctx.Mults.Armor      = ExpansionMult[ctx.Expansion].Armor * ctx.Rank.Stats.Armor;
         ctx.Mults.Resistance = ExpansionMult[ctx.Expansion].Resistance * ctx.Rank.Stats.Resistance;
-        ctx.Mults.Gold       = MultGeneral * MultOverworld * ExpansionMult[ctx.Expansion].Gold       * ctx.Rank.Stats.Gold;
-        ctx.Mults.DoT        = MultGeneral * MultOverworld * ExpansionMult[ctx.Expansion].DoT        * ctx.Rank.Stats.DoT;
-        ctx.Mults.Heal       = MultGeneral * MultOverworld * ExpansionMult[ctx.Expansion].Heal       * ctx.Rank.Stats.Heal;
+        ctx.Mults.Gold       = MultGeneral * MultOverworld              * ExpansionMult[ctx.Expansion].Gold       * ctx.Rank.Stats.Gold;
+        ctx.Mults.DoT        = MultGeneral * MultOverworld * MultSpell  * ExpansionMult[ctx.Expansion].DoT        * ctx.Rank.Stats.DoT;
+        ctx.Mults.Heal       = MultGeneral * MultOverworld * MultSpell  * ExpansionMult[ctx.Expansion].Heal       * ctx.Rank.Stats.Heal;
 
         return ctx;
     }
@@ -2334,6 +2363,25 @@ namespace GlobalScaleConfig
         }
 
         {
+            float mHP, mDmg, mSp;
+            StatMults expM[3];
+            StatExponents expE[3];
+            {
+                std::shared_lock<std::shared_mutex> cfgLock(ConfigRWLock);
+                mHP = MultHP; mDmg = MultDamage; mSp = MultSpell;
+                for (int i = 0; i < 3; ++i) { expM[i] = ExpansionMult[i]; expE[i] = ExpansionExponents[i]; }
+            }
+            std::ostringstream oss;
+            oss << std::fixed << std::setprecision(2)
+                << "STATEX|" << mHP << "|" << mDmg << "|" << mSp
+                << "|" << expM[0].HP << "|" << expM[0].Damage << "|" << expM[0].Spell
+                << "|" << expM[1].HP << "|" << expM[1].Damage << "|" << expM[1].Spell
+                << "|" << expM[2].HP << "|" << expM[2].Damage << "|" << expM[2].Spell
+                << "|" << expE[0].Spell << "|" << expE[1].Spell << "|" << expE[2].Spell;
+            SendAddonPacket(player, oss.str());
+        }
+
+        {
             std::ostringstream oss;
             oss << "FOLLOW|" << (fpOn ? 1 : 0) << "|" << (fpOW ? 1 : 0) << "|" << (fpDun ? 1 : 0) << "|" << (fpRaid ? 1 : 0)
                 << "|" << (fpOnly ? 1 : 0) << "|" << static_cast<uint32>(fpRad) << "|" << (fpFb ? 1 : 0)
@@ -2448,6 +2496,56 @@ namespace GlobalScaleConfig
             << "|" << instLeaderName << "|" << instLeaderLvl
             << "|" << (sizeOW ? 1 : 0) << "|" << (sizeMap ? 1 : 0) << "|" << (sizeFriendly ? 1 : 0);
         SendAddonPacket(player, oss.str());
+
+        uint32 owContId = (mapId == 0u || mapId == 1u || mapId == 530u || mapId == 571u) ? mapId : 0u;
+        OverworldSizeData owSz{ 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };
+        MapSizeData mapSz{ 1.0f, 1.0f };
+        RankData owR[4];
+        bool hasInstR = false;
+        InstanceRankData instR{};
+        {
+            std::shared_lock<std::shared_mutex> cfgLock(ConfigRWLock);
+            auto itOw = SizeOverrideOverworld.find(owContId);
+            if (itOw != SizeOverrideOverworld.end()) owSz = itOw->second;
+            auto itMp = SizeOverrideMaps.find(mapId);
+            if (itMp != SizeOverrideMaps.end()) mapSz = itMp->second;
+            for (int i = 0; i < 4; ++i) owR[i] = OverworldRanks[i];
+            if (isDun || isRaid)
+            {
+                uint64 k = (static_cast<uint64>(mapId) << 32) | static_cast<uint64>(diff);
+                auto itI = CustomInstanceMaps.find(k);
+                if (itI == CustomInstanceMaps.end()) itI = CustomInstanceMaps.find((static_cast<uint64>(mapId) << 32) | 0ULL);
+                if (itI == CustomInstanceMaps.end()) itI = CustomInstanceMaps.find((static_cast<uint64>(mapId) << 32) | 1ULL);
+                if (itI != CustomInstanceMaps.end()) { hasInstR = true; instR = itI->second; }
+            }
+        }
+        {
+            std::ostringstream ossS;
+            ossS << std::fixed << std::setprecision(2)
+                 << "SIZES|" << owContId
+                 << "|" << owSz.TrashScale << "|" << owSz.EliteScale << "|" << owSz.RareEliteScale
+                 << "|" << owSz.RareScale << "|" << owSz.SkullBossScale
+                 << "|" << mapSz.TrashScale << "|" << mapSz.BossScale;
+            SendAddonPacket(player, ossS.str());
+        }
+        {
+            std::ostringstream ossO;
+            ossO << std::fixed << std::setprecision(2) << "OWRANKS"
+                 << "|" << owR[0].Stats.HP << "|" << owR[0].Stats.Damage << "|" << owR[0].Stats.Spell
+                 << "|" << owR[1].Stats.HP << "|" << owR[1].Stats.Damage << "|" << owR[1].Stats.Spell
+                 << "|" << owR[2].Stats.HP << "|" << owR[2].Stats.Damage << "|" << owR[2].Stats.Spell
+                 << "|" << owR[3].Stats.HP << "|" << owR[3].Stats.Damage << "|" << owR[3].Stats.Spell;
+            SendAddonPacket(player, ossO.str());
+        }
+        {
+            std::ostringstream ossI;
+            ossI << std::fixed << std::setprecision(2) << "INSTRANKS|" << (hasInstR ? 1 : 0)
+                 << "|" << instR.Trash.Stats.HP << "|" << instR.Trash.Stats.Damage << "|" << instR.Trash.Stats.Spell
+                 << "|" << instR.Commander.Stats.HP << "|" << instR.Commander.Stats.Damage << "|" << instR.Commander.Stats.Spell
+                 << "|" << instR.BossNonSkull.Stats.HP << "|" << instR.BossNonSkull.Stats.Damage << "|" << instR.BossNonSkull.Stats.Spell
+                 << "|" << instR.BossSkull.Stats.HP << "|" << instR.BossSkull.Stats.Damage << "|" << instR.BossSkull.Stats.Spell;
+            SendAddonPacket(player, ossI.str());
+        }
     }
 
     void SendAddonTargetSync(Player* player, Creature* creature)
@@ -2549,6 +2647,27 @@ namespace GlobalScaleConfig
                 << "|" << creature->GetMaxHealth() << "|" << static_cast<uint32>(creature->GetArmor())
                 << "|" << creature->GetUInt32Value(UNIT_FIELD_ATTACK_POWER);
             SendAddonPacket(player, oss.str());
+        }
+
+        bool isForceBoss = false, hasSzOv = false;
+        float szOvVal = 1.0f;
+        uint32 custBaseLvl = 0u;
+        {
+            std::shared_lock<std::shared_mutex> cfgLock(ConfigRWLock);
+            isForceBoss = (ForceBossCreatures.count(masterEntry) > 0 || ForceBossCreatures.count(cInfo->Entry) > 0);
+            auto itSz = SizeOverrideCreatures.find(masterEntry);
+            if (itSz == SizeOverrideCreatures.end() && cInfo->Entry != masterEntry) itSz = SizeOverrideCreatures.find(cInfo->Entry);
+            if (itSz != SizeOverrideCreatures.end()) { hasSzOv = true; szOvVal = itSz->second; }
+            auto itC = CustomCreatures.find(masterEntry);
+            if (itC == CustomCreatures.end() && cInfo->Entry != masterEntry) itC = CustomCreatures.find(cInfo->Entry);
+            if (itC != CustomCreatures.end()) custBaseLvl = itC->second.BaseLevel;
+        }
+        {
+            std::ostringstream oss3;
+            oss3 << std::fixed << std::setprecision(2)
+                 << "TGT3|" << (isForceBoss ? 1 : 0) << "|" << (hasSzOv ? 1 : 0)
+                 << "|" << szOvVal << "|" << custBaseLvl;
+            SendAddonPacket(player, oss3.str());
         }
     }
 
@@ -3948,7 +4067,7 @@ void Global_Scaling_PlayerScript::OnPlayerLevelChanged(Player* player, uint8 /*o
         refreshQuestVisuals = GlobalScaleConfig::Enable && GlobalScaleConfig::QuestXPEnable && GlobalScaleConfig::QuestXPVisualLevelEnable;
     }
 
-    if (refreshQuestVisuals && player->PlayerTalkClass)
+    if (refreshQuestVisuals && !IsLikelyBotPlayer(player) && player->PlayerTalkClass)
     {
         for (uint16 slot = 0; slot < MAX_QUEST_LOG_SIZE; ++slot)
         {
@@ -4247,6 +4366,21 @@ ChatCommandTable global_scaling_commandscript::GetCommands() const
         { "status", HandlePromoteStatusCommand, SEC_PLAYER,        Console::No }
     };
 
+    static ChatCommandTable sizeCommandTable =
+    {
+        { "ow",     HandleSizeOverworldCommand, SEC_ADMINISTRATOR, Console::No },
+        { "map",    HandleSizeMapCommand,       SEC_ADMINISTRATOR, Console::No },
+        { "target", HandleSizeTargetCommand,    SEC_ADMINISTRATOR, Console::No },
+        { "preset", HandleSizePresetCommand,    SEC_ADMINISTRATOR, Console::No }
+    };
+
+    static ChatCommandTable targetCommandTable =
+    {
+        { "exclude",   HandleTargetExcludeCommand,   SEC_ADMINISTRATOR, Console::No },
+        { "forceboss", HandleTargetForceBossCommand, SEC_ADMINISTRATOR, Console::No },
+        { "custom",    HandleTargetCustomCommand,    SEC_ADMINISTRATOR, Console::No }
+    };
+
     static ChatCommandTable scalingCommandTable =
     {
         { "toggle",  HandleScalingToggleCommand,  SEC_ADMINISTRATOR, Console::No },
@@ -4257,6 +4391,9 @@ ChatCommandTable global_scaling_commandscript::GetCommands() const
         { "follow",  HandleFollowCommand,         SEC_ADMINISTRATOR, Console::No },
         { "sync",    HandleSyncCommand,           SEC_PLAYER,        Console::No },
         { "set",     HandleSetCommand,            SEC_ADMINISTRATOR, Console::No },
+        { "preset",  HandlePresetCommand,         SEC_ADMINISTRATOR, Console::No },
+        { "size",    sizeCommandTable },
+        { "target",  targetCommandTable },
         { "promote", promoteCommandTable }
     };
 
@@ -4392,6 +4529,13 @@ bool global_scaling_commandscript::HandleScalingInfoCommand(ChatHandler* handler
         instLeaderPrio ? "YES" : "NO");
 
     handler->PSendSysMessage("Scaling Engine: CreatureBaseStats | Instance Scaling Delay: {} ms | Forced Ranks: {}", delay, forceRankCount);
+    float mGen = 1.0f, mOW = 1.0f, mHP = 1.0f, mDmg = 1.0f, mSp = 1.0f;
+    {
+        std::shared_lock<std::shared_mutex> cfgLock(GlobalScaleConfig::ConfigRWLock);
+        mGen = GlobalScaleConfig::MultGeneral; mOW = GlobalScaleConfig::MultOverworld;
+        mHP = GlobalScaleConfig::MultHP; mDmg = GlobalScaleConfig::MultDamage; mSp = GlobalScaleConfig::MultSpell;
+    }
+    handler->PSendSysMessage("Global Mults -> Gen: {:.2f}x | OW: {:.2f}x | HP: {:.2f}x | Dmg: {:.2f}x | Spell: {:.2f}x", mGen, mOW, mHP, mDmg, mSp);
     handler->PSendSysMessage("Elemental Armor-Bypass Mults -> Melee: {:.2f} | WeaponSpell: {:.2f}", elemMelee, elemWeaponSpell);
     handler->PSendSysMessage("Overworld Dynamic Rank -> Global: {} (Trash->Elite: {} | Elite->Boss: {}) | City NPCs: {} | Active Areas: {} | Dungeons: {} | Raids: {} | BGs/Arena: {}",
         dynEnable ? "ON" : "OFF",
@@ -5175,8 +5319,9 @@ bool global_scaling_commandscript::HandleSetCommand(ChatHandler* handler, Option
     {
         handler->PSendSysMessage("Usage: .gscaling set <key> [value]");
         handler->PSendSysMessage("Levels: owlevel, dunlevel, raidlevel, alllevels (0-255)");
-        handler->PSendSysMessage("Mults: multgen, multow, elemmelee, elemweapon, questxpmult, questgoldmult, goldmaxratio");
-        handler->PSendSysMessage("Toggles: dungeons, raids, bg, questxp, questmaxgold, questvisual, gold, visualrank, sizeow, sizemaps, sizefriendly");
+        handler->PSendSysMessage("Mults: multgen, multow, multhp, multdmg, multspell, elemmelee, elemweapon, questxpmult, questgoldmult, goldmaxratio");
+        handler->PSendSysMessage("Expansions/Ranks: exp0..2hp/dmg/spell, exp0..2spexp, ow0..3hp/dmg/spell, inst0..3hp/dmg/spell");
+        handler->PSendSysMessage("Toggles: dungeons, raids, bg, excludemap, questxp, questmaxgold, questvisual, gold, visualrank, sizeow, sizemaps, sizefriendly");
         handler->PSendSysMessage("Follow/Promote: fpow, fpdun, fpraid, fponlyaround, fpradius, fpfallback, ildun, ilraid, ilprio, prdun, prraid, prbg, prradius");
         return true;
     }
@@ -5189,51 +5334,34 @@ bool global_scaling_commandscript::HandleSetCommand(ChatHandler* handler, Option
 
     auto parseBool = [&](bool current, bool& outVal) -> bool
     {
-        if (valLower.empty() || valLower == "toggle")
-        {
-            outVal = !current;
-            return true;
-        }
-        if (valLower == "1" || valLower == "on" || valLower == "true" || valLower == "yes")
-        {
-            outVal = true;
-            return true;
-        }
-        if (valLower == "0" || valLower == "off" || valLower == "false" || valLower == "no")
-        {
-            outVal = false;
-            return true;
-        }
+        if (valLower.empty() || valLower == "toggle") { outVal = !current; return true; }
+        if (valLower == "1" || valLower == "on" || valLower == "true" || valLower == "yes") { outVal = true; return true; }
+        if (valLower == "0" || valLower == "off" || valLower == "false" || valLower == "no") { outVal = false; return true; }
         return false;
     };
 
     auto parseUInt = [&](uint32 minV, uint32 maxV, uint32& outVal) -> bool
     {
-        if (valNumStr.empty())
-            return false;
-        try
-        {
-            unsigned long parsed = std::stoul(valNumStr);
-            outVal = std::clamp<uint32>(static_cast<uint32>(parsed), minV, maxV);
-            return true;
-        }
+        if (valNumStr.empty()) return false;
+        try { outVal = std::clamp<uint32>(static_cast<uint32>(std::stoul(valNumStr)), minV, maxV); return true; }
         catch (...) { return false; }
     };
 
     auto parseFloat = [&](float minV, float maxV, float& outVal) -> bool
     {
-        if (valNumStr.empty())
-            return false;
+        if (valNumStr.empty()) return false;
         try
         {
             float parsed = std::stof(valNumStr);
-            if (!std::isfinite(parsed))
-                return false;
+            if (!std::isfinite(parsed)) return false;
             outVal = std::clamp(parsed, minV, maxV);
             return true;
         }
         catch (...) { return false; }
     };
+
+    Player* player = handler->GetSession() ? handler->GetSession()->GetPlayer() : nullptr;
+    Map* curMap = player ? player->FindMap() : nullptr;
 
     bool needsCreatureRefresh = false;
     bool needsVisualSync = false;
@@ -5246,152 +5374,147 @@ bool global_scaling_commandscript::HandleSetCommand(ChatHandler* handler, Option
         std::unique_lock<std::shared_mutex> configLock(GlobalScaleConfig::ConfigRWLock);
         refreshDist = std::max(GlobalScaleConfig::UpdateDistance, GlobalScaleConfig::FollowPlayerRadius);
 
-        if (key == "owlevel" || key == "baselevel" || key == "ow")
+        struct BoolOpt { char const* Key; char const* Alias; bool* Field; char const* Label; bool Refresh; bool VisSync; bool QuestRef; };
+        struct UIntOpt { char const* Key; char const* Alias; uint32* Field; uint32 MinV; uint32 MaxV; char const* Label; bool Refresh; };
+        struct FloatOpt { char const* Key; char const* Alias; float* Field; float MinV; float MaxV; char const* Label; bool Refresh; int Prec; };
+
+        static const BoolOpt boolOpts[] = {
+            { "dungeons",     "affdun",     &GlobalScaleConfig::AffectDungeons,                        "AffectDungeons",                    true,  true,  false },
+            { "raids",        "affraid",    &GlobalScaleConfig::AffectRaids,                           "AffectRaids",                       true,  true,  false },
+            { "bg",           "affbg",      &GlobalScaleConfig::AffectBattlegroundsAndArena,           "AffectBattlegroundsAndArena",       true,  true,  false },
+            { "questxp",      nullptr,      &GlobalScaleConfig::QuestXPEnable,                         "QuestXP.Enable",                    false, false, true  },
+            { "questmaxgold", nullptr,      &GlobalScaleConfig::QuestXPAffectMaxLevel,                 "QuestXP.AffectMaxLevel",            false, false, true  },
+            { "questvisual",  nullptr,      &GlobalScaleConfig::QuestXPVisualLevelEnable,              "QuestXP.VisualLevel.Enable",        false, false, true  },
+            { "gold",         nullptr,      &GlobalScaleConfig::GoldEnable,                            "Gold.Enable",                       false, false, false },
+            { "sizeow",       nullptr,      &GlobalScaleConfig::SizeOverrideOverworldEnable,           "SizeOverride.Overworld.Enable",     true,  false, false },
+            { "sizemaps",     nullptr,      &GlobalScaleConfig::SizeOverrideMapsEnable,                "SizeOverride.Maps.Enable",          true,  false, false },
+            { "sizefriendly", nullptr,      &GlobalScaleConfig::SizeOverrideAffectFriendlyNPCs,        "SizeOverride.AffectFriendlyNPCs",   true,  false, false },
+            { "fpow",         nullptr,      &GlobalScaleConfig::FollowPlayerAffectOverworld,           "FollowPlayer.AffectOverworld",      true,  false, false },
+            { "fpdun",        nullptr,      &GlobalScaleConfig::FollowPlayerAffectDungeons,            "FollowPlayer.AffectDungeons",       true,  false, false },
+            { "fpraid",       nullptr,      &GlobalScaleConfig::FollowPlayerAffectRaids,               "FollowPlayer.AffectRaids",          true,  false, false },
+            { "fponlyaround", nullptr,      &GlobalScaleConfig::FollowPlayerOnlyAroundPlayer,          "FollowPlayer.OnlyAroundPlayer",     true,  false, false },
+            { "fpfallback",   nullptr,      &GlobalScaleConfig::FollowPlayerOfflineFallback,           "FollowPlayer.OfflineFallback",      true,  false, false },
+            { "ildun",        nullptr,      &GlobalScaleConfig::FollowInstanceLeaderAffectDungeons,    "FollowInstanceLeader.Dungeons",     true,  false, false },
+            { "ilraid",       nullptr,      &GlobalScaleConfig::FollowInstanceLeaderAffectRaids,       "FollowInstanceLeader.Raids",        true,  false, false },
+            { "ilprio",       nullptr,      &GlobalScaleConfig::FollowInstanceLeaderPriorityOverNamed, "FollowInstanceLeader.Priority",     true,  false, false },
+            { "prdun",        nullptr,      &GlobalScaleConfig::DynamicRankAffectDungeons,             "DynamicRank.AffectDungeons",        true,  true,  false },
+            { "prraid",       nullptr,      &GlobalScaleConfig::DynamicRankAffectRaids,                "DynamicRank.AffectRaids",           true,  true,  false },
+            { "prbg",         nullptr,      &GlobalScaleConfig::DynamicRankAffectBattlegroundsAndArena,"DynamicRank.Battlegrounds",         true,  true,  false },
+        };
+
+        static const UIntOpt uintOpts[] = {
+            { "owlevel",   "baselevel",    &GlobalScaleConfig::BaseLevel,        0u, 255u, "Overworld BaseLevel", true },
+            { "dunlevel",  "dungeonlevel", &GlobalScaleConfig::DungeonBaseLevel, 0u, 255u, "Dungeon BaseLevel",   true },
+            { "raidlevel", "raid",         &GlobalScaleConfig::RaidBaseLevel,    0u, 255u, "Raid BaseLevel",      true },
+        };
+
+        static const FloatOpt floatOpts[] = {
+            { "multgen",       "general",   &GlobalScaleConfig::MultGeneral,              0.05f, 20.0f,   "Mult.General",               true,  2 },
+            { "multow",        "overworld", &GlobalScaleConfig::MultOverworld,            0.05f, 20.0f,   "Mult.Overworld",             true,  2 },
+            { "multhp",        nullptr,     &GlobalScaleConfig::MultHP,                   0.05f, 20.0f,   "Mult.HP",                    true,  2 },
+            { "multdmg",       nullptr,     &GlobalScaleConfig::MultDamage,               0.05f, 20.0f,   "Mult.Damage",                true,  2 },
+            { "multspell",     nullptr,     &GlobalScaleConfig::MultSpell,                0.05f, 20.0f,   "Mult.Spell",                 true,  2 },
+            { "elemmelee",     nullptr,     &GlobalScaleConfig::ElementalMeleeMult,       0.05f, 5.0f,    "ElementalMeleeMult",         true,  2 },
+            { "elemweapon",    nullptr,     &GlobalScaleConfig::ElementalWeaponSpellMult, 0.05f, 5.0f,    "ElementalWeaponSpellMult",   true,  2 },
+            { "questxpmult",   nullptr,     &GlobalScaleConfig::QuestXPMult,              0.0f,  20.0f,   "QuestXP.Mult",               false, 2 },
+            { "questgoldmult", nullptr,     &GlobalScaleConfig::QuestXPMaxLevelGoldMult,  0.0f,  20.0f,   "QuestXP.MaxLevelGoldMult",   false, 2 },
+            { "goldmaxratio",  nullptr,     &GlobalScaleConfig::GoldMaxRatio,             1.0f,  100.0f,  "Gold.MaxRatio",              true,  1 },
+            { "fpradius",      nullptr,     &GlobalScaleConfig::FollowPlayerRadius,       20.0f, 1000.0f, "FollowPlayer.Radius",        true,  0 },
+            { "prradius",      nullptr,     &GlobalScaleConfig::DynamicRankDefaultRadius, 10.0f, 1000.0f, "DynamicRank.DefaultRadius",  false, 0 },
+            { "exp0hp",        nullptr,     &GlobalScaleConfig::ExpansionMult[0].HP,      0.05f, 20.0f,   "Expansion.Vanilla.HP",       true,  2 },
+            { "exp0dmg",       nullptr,     &GlobalScaleConfig::ExpansionMult[0].Damage,  0.05f, 20.0f,   "Expansion.Vanilla.Damage",   true,  2 },
+            { "exp0spell",     nullptr,     &GlobalScaleConfig::ExpansionMult[0].Spell,   0.05f, 20.0f,   "Expansion.Vanilla.Spell",    true,  2 },
+            { "exp1hp",        nullptr,     &GlobalScaleConfig::ExpansionMult[1].HP,      0.05f, 20.0f,   "Expansion.TBC.HP",           true,  2 },
+            { "exp1dmg",       nullptr,     &GlobalScaleConfig::ExpansionMult[1].Damage,  0.05f, 20.0f,   "Expansion.TBC.Damage",       true,  2 },
+            { "exp1spell",     nullptr,     &GlobalScaleConfig::ExpansionMult[1].Spell,   0.05f, 20.0f,   "Expansion.TBC.Spell",        true,  2 },
+            { "exp2hp",        nullptr,     &GlobalScaleConfig::ExpansionMult[2].HP,      0.05f, 20.0f,   "Expansion.WotLK.HP",         true,  2 },
+            { "exp2dmg",       nullptr,     &GlobalScaleConfig::ExpansionMult[2].Damage,  0.05f, 20.0f,   "Expansion.WotLK.Damage",     true,  2 },
+            { "exp2spell",     nullptr,     &GlobalScaleConfig::ExpansionMult[2].Spell,   0.05f, 20.0f,   "Expansion.WotLK.Spell",      true,  2 },
+            { "ow0hp",         nullptr,     &GlobalScaleConfig::OverworldRanks[0].Stats.HP,     0.05f, 50.0f, "Overworld.Normal.HP",     true, 2 },
+            { "ow0dmg",        nullptr,     &GlobalScaleConfig::OverworldRanks[0].Stats.Damage, 0.05f, 50.0f, "Overworld.Normal.Damage", true, 2 },
+            { "ow0spell",      nullptr,     &GlobalScaleConfig::OverworldRanks[0].Stats.Spell,  0.05f, 50.0f, "Overworld.Normal.Spell",  true, 2 },
+            { "ow1hp",         nullptr,     &GlobalScaleConfig::OverworldRanks[1].Stats.HP,     0.05f, 50.0f, "Overworld.Elite.HP",      true, 2 },
+            { "ow1dmg",        nullptr,     &GlobalScaleConfig::OverworldRanks[1].Stats.Damage, 0.05f, 50.0f, "Overworld.Elite.Damage",  true, 2 },
+            { "ow1spell",      nullptr,     &GlobalScaleConfig::OverworldRanks[1].Stats.Spell,  0.05f, 50.0f, "Overworld.Elite.Spell",   true, 2 },
+            { "ow2hp",         nullptr,     &GlobalScaleConfig::OverworldRanks[2].Stats.HP,     0.05f, 50.0f, "Overworld.RareElite.HP",  true, 2 },
+            { "ow2dmg",        nullptr,     &GlobalScaleConfig::OverworldRanks[2].Stats.Damage, 0.05f, 50.0f, "Overworld.RareElite.Dmg", true, 2 },
+            { "ow2spell",      nullptr,     &GlobalScaleConfig::OverworldRanks[2].Stats.Spell,  0.05f, 50.0f, "Overworld.RareElite.Sp",  true, 2 },
+            { "ow3hp",         nullptr,     &GlobalScaleConfig::OverworldRanks[3].Stats.HP,     0.05f, 50.0f, "Overworld.Boss.HP",       true, 2 },
+            { "ow3dmg",        nullptr,     &GlobalScaleConfig::OverworldRanks[3].Stats.Damage, 0.05f, 50.0f, "Overworld.Boss.Damage",   true, 2 },
+            { "ow3spell",      nullptr,     &GlobalScaleConfig::OverworldRanks[3].Stats.Spell,  0.05f, 50.0f, "Overworld.Boss.Spell",    true, 2 },
+        };
+
+        bool handled = false;
+        for (auto const& o : boolOpts)
+        {
+            if (key == o.Key || (o.Alias && key == o.Alias))
+            {
+                bool b = false;
+                if (!parseBool(*o.Field, b)) { handler->PSendSysMessage("Expected on/off/toggle."); return false; }
+                *o.Field = b;
+                needsCreatureRefresh = o.Refresh;
+                needsVisualSync = o.VisSync;
+                needsQuestRefresh = o.QuestRef;
+                msg = std::string(o.Label) + " is now " + (b ? "ON" : "OFF");
+                handled = true;
+                break;
+            }
+        }
+        if (!handled)
+        {
+            if (key == "ow") key = "owlevel";
+            else if (key == "dun") key = "dunlevel";
+            for (auto const& o : uintOpts)
+            {
+                if (key == o.Key || (o.Alias && key == o.Alias))
+                {
+                    uint32 v = *o.Field;
+                    if (!parseUInt(o.MinV, o.MaxV, v)) { handler->PSendSysMessage("Invalid value (expected {}-{}).", o.MinV, o.MaxV); return false; }
+                    *o.Field = v;
+                    needsCreatureRefresh = o.Refresh;
+                    msg = std::string(o.Label) + " set to " + std::to_string(v) + (v == 0 ? " (Native)" : "");
+                    handled = true;
+                    break;
+                }
+            }
+        }
+        if (!handled)
+        {
+            for (auto const& o : floatOpts)
+            {
+                if (key == o.Key || (o.Alias && key == o.Alias))
+                {
+                    float v = *o.Field;
+                    if (!parseFloat(o.MinV, o.MaxV, v)) { handler->PSendSysMessage("Invalid value (expected {:.2f}-{:.2f}).", o.MinV, o.MaxV); return false; }
+                    *o.Field = v;
+                    if (key == "ow0spell") { GlobalScaleConfig::OverworldRanks[0].Stats.DoT = v; GlobalScaleConfig::OverworldRanks[0].Stats.Heal = v; }
+                    else if (key == "ow1spell") { GlobalScaleConfig::OverworldRanks[1].Stats.DoT = v; GlobalScaleConfig::OverworldRanks[1].Stats.Heal = v; }
+                    else if (key == "ow2spell") { GlobalScaleConfig::OverworldRanks[2].Stats.DoT = v; GlobalScaleConfig::OverworldRanks[2].Stats.Heal = v; }
+                    else if (key == "ow3spell") { GlobalScaleConfig::OverworldRanks[3].Stats.DoT = v; GlobalScaleConfig::OverworldRanks[3].Stats.Heal = v; }
+                    else if (key == "exp0spell") { GlobalScaleConfig::ExpansionMult[0].DoT = v; GlobalScaleConfig::ExpansionMult[0].Heal = v; }
+                    else if (key == "exp1spell") { GlobalScaleConfig::ExpansionMult[1].DoT = v; GlobalScaleConfig::ExpansionMult[1].Heal = v; }
+                    else if (key == "exp2spell") { GlobalScaleConfig::ExpansionMult[2].DoT = v; GlobalScaleConfig::ExpansionMult[2].Heal = v; }
+                    if (key == "fpradius") refreshDist = std::max(refreshDist, v);
+                    needsCreatureRefresh = o.Refresh;
+                    std::ostringstream oss; oss << std::fixed << std::setprecision(o.Prec) << o.Label << " set to " << v;
+                    msg = oss.str();
+                    handled = true;
+                    break;
+                }
+            }
+        }
+        if (!handled && (key == "alllevels" || key == "levels"))
         {
             uint32 v = 80;
             if (!parseUInt(0u, 255u, v)) { handler->PSendSysMessage("Invalid level (expected 0-255)."); return false; }
             GlobalScaleConfig::BaseLevel = v;
-            needsCreatureRefresh = true;
-            msg = "Overworld Fixed BaseLevel set to " + std::to_string(v) + (v == 0 ? " (Native)" : "");
-        }
-        else if (key == "dunlevel" || key == "dungeonlevel" || key == "dun")
-        {
-            uint32 v = 80;
-            if (!parseUInt(0u, 255u, v)) { handler->PSendSysMessage("Invalid level (expected 0-255)."); return false; }
-            GlobalScaleConfig::DungeonBaseLevel = v;
-            needsCreatureRefresh = true;
-            msg = "Dungeon Fixed BaseLevel set to " + std::to_string(v) + (v == 0 ? " (Native)" : "");
-        }
-        else if (key == "raidlevel" || key == "raid")
-        {
-            uint32 v = 80;
-            if (!parseUInt(0u, 255u, v)) { handler->PSendSysMessage("Invalid level (expected 0-255)."); return false; }
-            GlobalScaleConfig::RaidBaseLevel = v;
-            needsCreatureRefresh = true;
-            msg = "Raid Fixed BaseLevel set to " + std::to_string(v) + (v == 0 ? " (Native)" : "");
-        }
-        else if (key == "alllevels" || key == "levels")
-        {
-            uint32 v = 80;
-            if (!parseUInt(0u, 255u, v)) { handler->PSendSysMessage("Invalid level (expected 0-255)."); return false; }
-            GlobalScaleConfig::BaseLevel = v;
             GlobalScaleConfig::DungeonBaseLevel = v;
             GlobalScaleConfig::RaidBaseLevel = v;
             needsCreatureRefresh = true;
-            msg = "All Fixed BaseLevels (OW/Dungeon/Raid) set to " + std::to_string(v) + (v == 0 ? " (Native)" : "");
+            msg = "All Fixed BaseLevels set to " + std::to_string(v) + (v == 0 ? " (Native)" : "");
+            handled = true;
         }
-        else if (key == "multgen" || key == "general")
-        {
-            float v = 1.0f;
-            if (!parseFloat(0.05f, 20.0f, v)) { handler->PSendSysMessage("Invalid multiplier (expected 0.05-20.0)."); return false; }
-            GlobalScaleConfig::MultGeneral = v;
-            needsCreatureRefresh = true;
-            std::ostringstream oss; oss << std::fixed << std::setprecision(2) << "Mult.General set to " << v << "x"; msg = oss.str();
-        }
-        else if (key == "multow" || key == "overworld")
-        {
-            float v = 1.0f;
-            if (!parseFloat(0.05f, 20.0f, v)) { handler->PSendSysMessage("Invalid multiplier (expected 0.05-20.0)."); return false; }
-            GlobalScaleConfig::MultOverworld = v;
-            needsCreatureRefresh = true;
-            std::ostringstream oss; oss << std::fixed << std::setprecision(2) << "Mult.Overworld set to " << v << "x"; msg = oss.str();
-        }
-        else if (key == "elemmelee")
-        {
-            float v = 0.38f;
-            if (!parseFloat(0.05f, 5.0f, v)) { handler->PSendSysMessage("Invalid multiplier (expected 0.05-5.0)."); return false; }
-            GlobalScaleConfig::ElementalMeleeMult = v;
-            needsCreatureRefresh = true;
-            std::ostringstream oss; oss << std::fixed << std::setprecision(2) << "ElementalMeleeMult set to " << v; msg = oss.str();
-        }
-        else if (key == "elemweapon")
-        {
-            float v = 0.38f;
-            if (!parseFloat(0.05f, 5.0f, v)) { handler->PSendSysMessage("Invalid multiplier (expected 0.05-5.0)."); return false; }
-            GlobalScaleConfig::ElementalWeaponSpellMult = v;
-            std::ostringstream oss; oss << std::fixed << std::setprecision(2) << "ElementalWeaponSpellMult set to " << v; msg = oss.str();
-        }
-        else if (key == "dungeons" || key == "affdun")
-        {
-            bool b = false;
-            if (!parseBool(GlobalScaleConfig::AffectDungeons, b)) { handler->PSendSysMessage("Expected on/off/toggle."); return false; }
-            GlobalScaleConfig::AffectDungeons = b;
-            needsCreatureRefresh = true;
-            needsVisualSync = true;
-            msg = std::string("AffectDungeons is now ") + (b ? "ON" : "OFF");
-        }
-        else if (key == "raids" || key == "affraid")
-        {
-            bool b = false;
-            if (!parseBool(GlobalScaleConfig::AffectRaids, b)) { handler->PSendSysMessage("Expected on/off/toggle."); return false; }
-            GlobalScaleConfig::AffectRaids = b;
-            needsCreatureRefresh = true;
-            needsVisualSync = true;
-            msg = std::string("AffectRaids is now ") + (b ? "ON" : "OFF");
-        }
-        else if (key == "bg" || key == "affbg")
-        {
-            bool b = false;
-            if (!parseBool(GlobalScaleConfig::AffectBattlegroundsAndArena, b)) { handler->PSendSysMessage("Expected on/off/toggle."); return false; }
-            GlobalScaleConfig::AffectBattlegroundsAndArena = b;
-            needsCreatureRefresh = true;
-            needsVisualSync = true;
-            msg = std::string("AffectBattlegroundsAndArena is now ") + (b ? "ON" : "OFF");
-        }
-        else if (key == "questxp")
-        {
-            bool b = false;
-            if (!parseBool(GlobalScaleConfig::QuestXPEnable, b)) { handler->PSendSysMessage("Expected on/off/toggle."); return false; }
-            GlobalScaleConfig::QuestXPEnable = b;
-            needsQuestRefresh = true;
-            msg = std::string("QuestXP.Enable is now ") + (b ? "ON" : "OFF");
-        }
-        else if (key == "questxpmult")
-        {
-            float v = 1.0f;
-            if (!parseFloat(0.0f, 20.0f, v)) { handler->PSendSysMessage("Invalid multiplier (expected 0.0-20.0)."); return false; }
-            GlobalScaleConfig::QuestXPMult = v;
-            std::ostringstream oss; oss << std::fixed << std::setprecision(2) << "QuestXP.Mult set to " << v << "x"; msg = oss.str();
-        }
-        else if (key == "questmaxgold")
-        {
-            bool b = false;
-            if (!parseBool(GlobalScaleConfig::QuestXPAffectMaxLevel, b)) { handler->PSendSysMessage("Expected on/off/toggle."); return false; }
-            GlobalScaleConfig::QuestXPAffectMaxLevel = b;
-            needsQuestRefresh = true;
-            msg = std::string("QuestXP.AffectMaxLevel is now ") + (b ? "ON" : "OFF");
-        }
-        else if (key == "questgoldmult")
-        {
-            float v = 1.0f;
-            if (!parseFloat(0.0f, 20.0f, v)) { handler->PSendSysMessage("Invalid multiplier (expected 0.0-20.0)."); return false; }
-            GlobalScaleConfig::QuestXPMaxLevelGoldMult = v;
-            std::ostringstream oss; oss << std::fixed << std::setprecision(2) << "QuestXP.MaxLevelGoldMult set to " << v << "x"; msg = oss.str();
-        }
-        else if (key == "questvisual")
-        {
-            bool b = false;
-            if (!parseBool(GlobalScaleConfig::QuestXPVisualLevelEnable, b)) { handler->PSendSysMessage("Expected on/off/toggle."); return false; }
-            GlobalScaleConfig::QuestXPVisualLevelEnable = b;
-            needsQuestRefresh = true;
-            msg = std::string("QuestXP.VisualLevel.Enable is now ") + (b ? "ON" : "OFF");
-        }
-        else if (key == "gold")
-        {
-            bool b = false;
-            if (!parseBool(GlobalScaleConfig::GoldEnable, b)) { handler->PSendSysMessage("Expected on/off/toggle."); return false; }
-            GlobalScaleConfig::GoldEnable = b;
-            msg = std::string("Gold.Enable (BaseGold loot money) is now ") + (b ? "ON" : "OFF");
-        }
-        else if (key == "goldmaxratio")
-        {
-            float v = 20.0f;
-            if (!parseFloat(1.0f, 100.0f, v)) { handler->PSendSysMessage("Invalid max ratio (expected 1.0-100.0)."); return false; }
-            GlobalScaleConfig::GoldMaxRatio = v;
-            needsCreatureRefresh = true;
-            std::ostringstream oss; oss << std::fixed << std::setprecision(1) << "Gold.MaxRatio set to " << v << "x"; msg = oss.str();
-        }
-        else if (key == "visualrank" || key == "portraits")
+        if (!handled && (key == "visualrank" || key == "portraits"))
         {
             bool b = false;
             if (!parseBool(GlobalScaleConfig::VisualRankUpdateEnable, b)) { handler->PSendSysMessage("Expected on/off/toggle."); return false; }
@@ -5400,164 +5523,95 @@ bool global_scaling_commandscript::HandleSetCommand(ChatHandler* handler, Option
             needsVisualSync = b;
             revertAllVisuals = !b;
             msg = std::string("VisualRankUpdate.Enable is now ") + (b ? "ON" : "OFF");
+            handled = true;
         }
-        else if (key == "sizeow")
+        if (!handled && key == "excludemap")
         {
-            bool b = false;
-            if (!parseBool(GlobalScaleConfig::SizeOverrideOverworldEnable, b)) { handler->PSendSysMessage("Expected on/off/toggle."); return false; }
-            GlobalScaleConfig::SizeOverrideOverworldEnable = b;
-            needsCreatureRefresh = true;
-            msg = std::string("SizeOverride.Overworld.Enable is now ") + (b ? "ON" : "OFF");
-        }
-        else if (key == "sizemaps")
-        {
-            bool b = false;
-            if (!parseBool(GlobalScaleConfig::SizeOverrideMapsEnable, b)) { handler->PSendSysMessage("Expected on/off/toggle."); return false; }
-            GlobalScaleConfig::SizeOverrideMapsEnable = b;
-            needsCreatureRefresh = true;
-            msg = std::string("SizeOverride.Maps.Enable is now ") + (b ? "ON" : "OFF");
-        }
-        else if (key == "sizefriendly")
-        {
-            bool b = false;
-            if (!parseBool(GlobalScaleConfig::SizeOverrideAffectFriendlyNPCs, b)) { handler->PSendSysMessage("Expected on/off/toggle."); return false; }
-            GlobalScaleConfig::SizeOverrideAffectFriendlyNPCs = b;
-            needsCreatureRefresh = true;
-            msg = std::string("SizeOverride.AffectFriendlyNPCs is now ") + (b ? "ON" : "OFF");
-        }
-        else if (key == "fpow")
-        {
-            bool b = false;
-            if (!parseBool(GlobalScaleConfig::FollowPlayerAffectOverworld, b)) { handler->PSendSysMessage("Expected on/off/toggle."); return false; }
-            GlobalScaleConfig::FollowPlayerAffectOverworld = b;
-            needsCreatureRefresh = true;
-            msg = std::string("FollowPlayer.AffectOverworld is now ") + (b ? "ON" : "OFF");
-        }
-        else if (key == "fpdun")
-        {
-            bool b = false;
-            if (!parseBool(GlobalScaleConfig::FollowPlayerAffectDungeons, b)) { handler->PSendSysMessage("Expected on/off/toggle."); return false; }
-            GlobalScaleConfig::FollowPlayerAffectDungeons = b;
-            needsCreatureRefresh = true;
-            msg = std::string("FollowPlayer.AffectDungeons is now ") + (b ? "ON" : "OFF");
-        }
-        else if (key == "fpraid")
-        {
-            bool b = false;
-            if (!parseBool(GlobalScaleConfig::FollowPlayerAffectRaids, b)) { handler->PSendSysMessage("Expected on/off/toggle."); return false; }
-            GlobalScaleConfig::FollowPlayerAffectRaids = b;
-            needsCreatureRefresh = true;
-            msg = std::string("FollowPlayer.AffectRaids is now ") + (b ? "ON" : "OFF");
-        }
-        else if (key == "fponlyaround")
-        {
-            bool b = false;
-            if (!parseBool(GlobalScaleConfig::FollowPlayerOnlyAroundPlayer, b)) { handler->PSendSysMessage("Expected on/off/toggle."); return false; }
-            GlobalScaleConfig::FollowPlayerOnlyAroundPlayer = b;
-            needsCreatureRefresh = true;
-            msg = std::string("FollowPlayer.OnlyAroundPlayer is now ") + (b ? "ON" : "OFF");
-        }
-        else if (key == "fpradius")
-        {
-            float v = 200.0f;
-            if (!parseFloat(20.0f, 1000.0f, v)) { handler->PSendSysMessage("Invalid radius (expected 20-1000)."); return false; }
-            GlobalScaleConfig::FollowPlayerRadius = v;
-            refreshDist = std::max(refreshDist, v);
-            needsCreatureRefresh = true;
-            msg = "FollowPlayer.Radius set to " + std::to_string(static_cast<uint32>(v)) + " yd";
-        }
-        else if (key == "fpfallback")
-        {
-            bool b = false;
-            if (!parseBool(GlobalScaleConfig::FollowPlayerOfflineFallback, b)) { handler->PSendSysMessage("Expected on/off/toggle."); return false; }
-            GlobalScaleConfig::FollowPlayerOfflineFallback = b;
-            needsCreatureRefresh = true;
-            msg = std::string("FollowPlayer.OfflineFallback is now ") + (b ? "Fixed BaseLevel" : "Pause Scaling");
-        }
-        else if (key == "ildun")
-        {
-            bool b = false;
-            if (!parseBool(GlobalScaleConfig::FollowInstanceLeaderAffectDungeons, b)) { handler->PSendSysMessage("Expected on/off/toggle."); return false; }
-            GlobalScaleConfig::FollowInstanceLeaderAffectDungeons = b;
-            needsCreatureRefresh = true;
-            msg = std::string("FollowInstanceLeader.AffectDungeons is now ") + (b ? "ON" : "OFF");
-        }
-        else if (key == "ilraid")
-        {
-            bool b = false;
-            if (!parseBool(GlobalScaleConfig::FollowInstanceLeaderAffectRaids, b)) { handler->PSendSysMessage("Expected on/off/toggle."); return false; }
-            GlobalScaleConfig::FollowInstanceLeaderAffectRaids = b;
-            needsCreatureRefresh = true;
-            msg = std::string("FollowInstanceLeader.AffectRaids is now ") + (b ? "ON" : "OFF");
-        }
-        else if (key == "ilprio")
-        {
-            bool b = false;
-            if (!parseBool(GlobalScaleConfig::FollowInstanceLeaderPriorityOverNamed, b)) { handler->PSendSysMessage("Expected on/off/toggle."); return false; }
-            GlobalScaleConfig::FollowInstanceLeaderPriorityOverNamed = b;
-            needsCreatureRefresh = true;
-            msg = std::string("FollowInstanceLeader.PriorityOverNamed is now ") + (b ? "Leader First" : "Named Player First");
-        }
-        else if (key == "prdun")
-        {
-            bool b = false;
-            if (!parseBool(GlobalScaleConfig::DynamicRankAffectDungeons, b)) { handler->PSendSysMessage("Expected on/off/toggle."); return false; }
-            GlobalScaleConfig::DynamicRankAffectDungeons = b;
+            uint32 mId = 0u;
+            if (!valNumStr.empty()) { if (!parseUInt(0u, 99999u, mId)) return false; }
+            else if (curMap) mId = curMap->GetId();
+            else { handler->PSendSysMessage("Specify a Map ID or run in-game."); return false; }
+            bool nowExcl = false;
+            if (GlobalScaleConfig::ExcludedMaps.count(mId) > 0) GlobalScaleConfig::ExcludedMaps.erase(mId);
+            else { GlobalScaleConfig::ExcludedMaps.insert(mId); nowExcl = true; }
             needsCreatureRefresh = true;
             needsVisualSync = true;
-            msg = std::string("DynamicRank.AffectDungeons is now ") + (b ? "ON" : "OFF");
+            msg = "Map " + std::to_string(mId) + (nowExcl ? " excluded from Global Scaling" : " re-enabled for Global Scaling");
+            handled = true;
         }
-        else if (key == "prraid")
+        if (!handled && (key == "exp0spexp" || key == "exp1spexp" || key == "exp2spexp"))
         {
-            bool b = false;
-            if (!parseBool(GlobalScaleConfig::DynamicRankAffectRaids, b)) { handler->PSendSysMessage("Expected on/off/toggle."); return false; }
-            GlobalScaleConfig::DynamicRankAffectRaids = b;
+            int idx = (key == "exp0spexp") ? 0 : ((key == "exp1spexp") ? 1 : 2);
+            float v = 1.0f;
+            if (!parseFloat(0.20f, 3.00f, v)) { handler->PSendSysMessage("Invalid exponent (expected 0.20-3.00)."); return false; }
+            GlobalScaleConfig::ExpansionExponents[idx] = { v, v, v };
             needsCreatureRefresh = true;
-            needsVisualSync = true;
-            msg = std::string("DynamicRank.AffectRaids is now ") + (b ? "ON" : "OFF");
+            std::ostringstream oss; oss << std::fixed << std::setprecision(2) << "Expansion " << idx << " Spell/Heal/DoT Exponent set to " << v;
+            msg = oss.str();
+            handled = true;
         }
-        else if (key == "prbg")
+        if (!handled && key.rfind("inst", 0) == 0 && key.size() >= 7 && curMap)
         {
-            bool b = false;
-            if (!parseBool(GlobalScaleConfig::DynamicRankAffectBattlegroundsAndArena, b)) { handler->PSendSysMessage("Expected on/off/toggle."); return false; }
-            GlobalScaleConfig::DynamicRankAffectBattlegroundsAndArena = b;
-            needsCreatureRefresh = true;
-            needsVisualSync = true;
-            msg = std::string("DynamicRank.AffectBattlegroundsAndArena is now ") + (b ? "ON" : "OFF");
+            bool isDun = false, isRaid = false, isBG = false;
+            GlobalScaleConfig::GetMapEnv(curMap, isDun, isRaid, isBG);
+            if (!isDun && !isRaid)
+            {
+                handler->PSendSysMessage("Must be inside a Dungeon or Raid to tune current instance rank multipliers.");
+                return false;
+            }
+            char rankCh = key[4];
+            std::string statPart = key.substr(5);
+            float v = 1.0f;
+            if (!parseFloat(0.05f, 50.0f, v)) { handler->PSendSysMessage("Invalid multiplier (expected 0.05-50.0)."); return false; }
+            uint32 mapId = curMap->GetId();
+            uint32 diff  = static_cast<uint32>(curMap->GetSpawnMode());
+            uint64 k = (static_cast<uint64>(mapId) << 32) | static_cast<uint64>(diff);
+            auto itI = GlobalScaleConfig::CustomInstanceMaps.find(k);
+            if (itI == GlobalScaleConfig::CustomInstanceMaps.end())
+            {
+                auto it0 = GlobalScaleConfig::CustomInstanceMaps.find((static_cast<uint64>(mapId) << 32) | 0ULL);
+                if (it0 != GlobalScaleConfig::CustomInstanceMaps.end()) GlobalScaleConfig::CustomInstanceMaps[k] = it0->second;
+                else GlobalScaleConfig::CustomInstanceMaps[k] = GlobalScaleConfig::InstanceRankData{};
+                itI = GlobalScaleConfig::CustomInstanceMaps.find(k);
+            }
+            GlobalScaleConfig::RankData* rd = nullptr;
+            if (rankCh == '0') rd = &itI->second.Trash;
+            else if (rankCh == '1') rd = &itI->second.Commander;
+            else if (rankCh == '2') rd = &itI->second.BossNonSkull;
+            else if (rankCh == '3') rd = &itI->second.BossSkull;
+            if (rd)
+            {
+                if (statPart == "hp") { rd->Stats.HP = v; handled = true; }
+                else if (statPart == "dmg") { rd->Stats.Damage = v; handled = true; }
+                else if (statPart == "spell") { rd->Stats.Spell = v; rd->Stats.DoT = v; rd->Stats.Heal = v; handled = true; }
+                if (handled)
+                {
+                    needsCreatureRefresh = true;
+                    std::ostringstream oss; oss << std::fixed << std::setprecision(2) << "Instance (" << mapId << "." << diff << ") Rank " << rankCh << " " << statPart << " set to " << v << "x";
+                    msg = oss.str();
+                }
+            }
         }
-        else if (key == "prradius")
-        {
-            float v = 150.0f;
-            if (!parseFloat(10.0f, 1000.0f, v)) { handler->PSendSysMessage("Invalid radius (expected 10-1000)."); return false; }
-            GlobalScaleConfig::DynamicRankDefaultRadius = v;
-            msg = "DynamicRank.DefaultRadius set to " + std::to_string(static_cast<uint32>(v)) + " yd";
-        }
-        else
+        if (!handled)
         {
             handler->PSendSysMessage("Unknown setting '{}'. Run '.gscaling set' with no arguments to see all keys.", key);
             return false;
         }
     }
 
-    Player* player = handler->GetSession() ? handler->GetSession()->GetPlayer() : nullptr;
-
     if (needsCreatureRefresh)
     {
         GlobalScaleConfig::ScalingRevision.fetch_add(1, std::memory_order_release);
-
-        if (player)
+        if (player && curMap)
         {
-            if (Map* map = player->FindMap())
-            {
-                if (revertAllVisuals)
-                    GlobalScaleConfig::RevertAllVisualRanksOnMap(map);
+            if (revertAllVisuals)
+                GlobalScaleConfig::RevertAllVisualRanksOnMap(curMap);
 
-                bool isDungeon = false, isRaid = false, isBattleground = false;
-                GlobalScaleConfig::GetMapEnv(map, isDungeon, isRaid, isBattleground);
-                float distance = (isDungeon || isRaid || isBattleground) ? 5000.0f : refreshDist;
-                uint32 updated = GlobalScaleConfig::RefreshCreaturesInRange(player, distance, needsVisualSync);
-                msg += " (Updated " + std::to_string(updated) + " creatures).";
-            }
+            bool isDungeon = false, isRaid = false, isBattleground = false;
+            GlobalScaleConfig::GetMapEnv(curMap, isDungeon, isRaid, isBattleground);
+            float distance = (isDungeon || isRaid || isBattleground) ? 5000.0f : refreshDist;
+            uint32 updated = GlobalScaleConfig::RefreshCreaturesInRange(player, distance, needsVisualSync);
+            msg += " (Updated " + std::to_string(updated) + " creatures).";
         }
     }
 
@@ -5566,22 +5620,403 @@ bool global_scaling_commandscript::HandleSetCommand(ChatHandler* handler, Option
         for (uint16 slot = 0; slot < MAX_QUEST_LOG_SIZE; ++slot)
         {
             if (uint32 questId = player->GetQuestSlotQuestId(slot))
-            {
                 if (Quest const* q = sObjectMgr->GetQuestTemplate(questId))
                     player->PlayerTalkClass->SendQuestQueryResponse(q);
-            }
         }
     }
 
     handler->PSendSysMessage("Global Scaling: {}", msg);
     GlobalScaleConfig::BroadcastAddonStateToAll();
-
     if (player)
-    {
         if (Creature* sel = handler->getSelectedCreature())
             if (GlobalScaleConfig::IsAddonSubscriber(player))
                 GlobalScaleConfig::SendAddonTargetSync(player, sel);
+    return true;
+}
+
+bool global_scaling_commandscript::HandlePresetCommand(ChatHandler* handler, Optional<std::string> presetArg)
+{
+    GlobalScaleConfig::EnsureConfigLoaded();
+    if (!presetArg)
+    {
+        handler->PSendSysMessage("Usage: .gscaling preset <solo_leveling|solo_endgame|group80|leader|hardcore|blizzlike>");
+        return true;
     }
+
+    Player* player = handler->GetSession() ? handler->GetSession()->GetPlayer() : nullptr;
+    std::string p = ToLowerCopy(TrimCopy(*presetArg));
+    std::string label;
+    float refreshDist = 200.0f;
+    bool followCaller = false;
+    bool clearFollow = false;
+
+    {
+        std::unique_lock<std::shared_mutex> lock(GlobalScaleConfig::ConfigRWLock);
+        GlobalScaleConfig::Enable = true;
+        refreshDist = std::max(GlobalScaleConfig::UpdateDistance, GlobalScaleConfig::FollowPlayerRadius);
+
+        if (p == "solo_leveling" || p == "sololevel")
+        {
+            GlobalScaleConfig::FollowPlayerEnable = true;
+            GlobalScaleConfig::FollowPlayerAffectOverworld = true;
+            GlobalScaleConfig::FollowPlayerAffectDungeons = true;
+            GlobalScaleConfig::FollowInstanceLeaderEnable = false;
+            GlobalScaleConfig::QuestXPEnable = true;
+            GlobalScaleConfig::GoldEnable = true;
+            GlobalScaleConfig::MultGeneral = 1.0f;
+            GlobalScaleConfig::MultHP = 0.75f;
+            GlobalScaleConfig::MultDamage = 0.85f;
+            GlobalScaleConfig::MultSpell = 0.85f;
+            followCaller = true;
+            label = "Solo Leveling (Follow Me + QuestXP + 0.75x HP / 0.85x Dmg)";
+        }
+        else if (p == "solo_endgame" || p == "solo80")
+        {
+            GlobalScaleConfig::BaseLevel = 80;
+            GlobalScaleConfig::DungeonBaseLevel = 80;
+            GlobalScaleConfig::RaidBaseLevel = 80;
+            GlobalScaleConfig::FollowPlayerEnable = false;
+            GlobalScaleConfig::FollowInstanceLeaderEnable = false;
+            GlobalScaleConfig::MultGeneral = 1.0f;
+            GlobalScaleConfig::MultHP = 0.60f;
+            GlobalScaleConfig::MultDamage = 0.75f;
+            GlobalScaleConfig::MultSpell = 0.75f;
+            clearFollow = true;
+            label = "Solo Endgame Lv 80 (0.60x HP / 0.75x Dmg & Spell)";
+        }
+        else if (p == "group80" || p == "default" || p == "balanced")
+        {
+            GlobalScaleConfig::BaseLevel = 80;
+            GlobalScaleConfig::DungeonBaseLevel = 80;
+            GlobalScaleConfig::RaidBaseLevel = 80;
+            GlobalScaleConfig::FollowPlayerEnable = false;
+            GlobalScaleConfig::FollowInstanceLeaderEnable = false;
+            GlobalScaleConfig::MultGeneral = 1.0f;
+            GlobalScaleConfig::MultOverworld = 1.0f;
+            GlobalScaleConfig::MultHP = 1.0f;
+            GlobalScaleConfig::MultDamage = 1.0f;
+            GlobalScaleConfig::MultSpell = 1.0f;
+            clearFollow = true;
+            label = "Group / Bots Lv 80 (Standard 1.0x Baseline)";
+        }
+        else if (p == "leader" || p == "dynamic")
+        {
+            GlobalScaleConfig::FollowInstanceLeaderEnable = true;
+            GlobalScaleConfig::FollowInstanceLeaderAffectDungeons = true;
+            GlobalScaleConfig::FollowInstanceLeaderAffectRaids = true;
+            GlobalScaleConfig::QuestXPEnable = true;
+            GlobalScaleConfig::MultGeneral = 1.0f;
+            GlobalScaleConfig::MultHP = 1.0f;
+            GlobalScaleConfig::MultDamage = 1.0f;
+            GlobalScaleConfig::MultSpell = 1.0f;
+            label = "Dynamic Group (Follow Instance Leader + QuestXP + 1.0x)";
+        }
+        else if (p == "hardcore" || p == "hardmode")
+        {
+            GlobalScaleConfig::BaseLevel = 80;
+            GlobalScaleConfig::DungeonBaseLevel = 80;
+            GlobalScaleConfig::RaidBaseLevel = 80;
+            GlobalScaleConfig::MultGeneral = 1.0f;
+            GlobalScaleConfig::MultHP = 1.50f;
+            GlobalScaleConfig::MultDamage = 1.35f;
+            GlobalScaleConfig::MultSpell = 1.35f;
+            label = "Hardcore Raid (+50% HP, +35% Damage & Spells)";
+        }
+        else if (p == "blizzlike" || p == "native")
+        {
+            GlobalScaleConfig::BaseLevel = 0;
+            GlobalScaleConfig::DungeonBaseLevel = 0;
+            GlobalScaleConfig::RaidBaseLevel = 0;
+            GlobalScaleConfig::FollowPlayerEnable = false;
+            GlobalScaleConfig::FollowInstanceLeaderEnable = false;
+            GlobalScaleConfig::MultGeneral = 1.0f;
+            GlobalScaleConfig::MultOverworld = 1.0f;
+            GlobalScaleConfig::MultHP = 1.0f;
+            GlobalScaleConfig::MultDamage = 1.0f;
+            GlobalScaleConfig::MultSpell = 1.0f;
+            clearFollow = true;
+            label = "Native Blizzlike (Base Level 0, All Multipliers 1.0x)";
+        }
+        else
+        {
+            handler->PSendSysMessage("Unknown preset '{}'. Use: solo_leveling, solo_endgame, group80, leader, hardcore, blizzlike.", p);
+            return false;
+        }
+    }
+
+    if (followCaller && player) GlobalScaleConfig::SetTrackedPlayer(player, true);
+    else if (clearFollow) GlobalScaleConfig::ClearTrackedPlayer(true);
+
+    GlobalScaleConfig::ScalingRevision.fetch_add(1, std::memory_order_release);
+    uint32 updated = 0;
+    if (player && player->FindMap())
+    {
+        bool isDun = false, isRaid = false, isBG = false;
+        GlobalScaleConfig::GetMapEnv(player->FindMap(), isDun, isRaid, isBG);
+        updated = GlobalScaleConfig::RefreshCreaturesInRange(player, (isDun || isRaid || isBG) ? 5000.0f : refreshDist, true);
+    }
+
+    handler->PSendSysMessage("Global Scaling Preset Applied -> {} (Updated {} creatures).", label, updated);
+    GlobalScaleConfig::BroadcastAddonStateToAll();
+    return true;
+}
+
+bool global_scaling_commandscript::HandleSizeOverworldCommand(ChatHandler* handler, Optional<std::string> mapArg, Optional<float> trashArg, Optional<float> eliteArg, Optional<float> rareEliteArg, Optional<float> rareArg, Optional<float> bossArg)
+{
+    GlobalScaleConfig::EnsureConfigLoaded();
+    if (!mapArg || !trashArg)
+    {
+        handler->PSendSysMessage("Usage: .gscaling size ow <0|1|530|571|all> <trash> [elite] [rareElite] [rare] [boss]");
+        return true;
+    }
+
+    std::string mStr = ToLowerCopy(TrimCopy(*mapArg));
+    float t  = std::clamp(*trashArg, 0.25f, 5.0f);
+    float el = eliteArg     ? std::clamp(*eliteArg,     0.25f, 5.0f) : t;
+    float re = rareEliteArg ? std::clamp(*rareEliteArg, 0.25f, 5.0f) : el;
+    float ra = rareArg      ? std::clamp(*rareArg,      0.25f, 5.0f) : re;
+    float bo = bossArg      ? std::clamp(*bossArg,      0.25f, 5.0f) : el;
+
+    std::vector<uint32> targets;
+    if (mStr == "all") targets = { 0u, 1u, 530u, 571u };
+    else
+    {
+        try { targets.push_back(static_cast<uint32>(std::stoul(mStr))); }
+        catch (...) { handler->PSendSysMessage("Invalid continent map '{}'. Use 0, 1, 530, 571, or all.", mStr); return false; }
+    }
+
+    float refreshDist = 150.0f;
+    {
+        std::unique_lock<std::shared_mutex> lock(GlobalScaleConfig::ConfigRWLock);
+        GlobalScaleConfig::SizeOverrideOverworldEnable = true;
+        for (uint32 mId : targets)
+            GlobalScaleConfig::SizeOverrideOverworld[mId] = { t, el, re, ra, bo };
+        refreshDist = GlobalScaleConfig::UpdateDistance;
+    }
+
+    GlobalScaleConfig::ScalingRevision.fetch_add(1, std::memory_order_release);
+    uint32 updated = 0;
+    if (Player* p = handler->GetSession() ? handler->GetSession()->GetPlayer() : nullptr)
+        updated = GlobalScaleConfig::RefreshCreaturesInRange(p, refreshDist, false);
+
+    handler->PSendSysMessage("Overworld Size Override ({}) -> Trash {:.2f} | Elite {:.2f} | RareElite {:.2f} | Rare {:.2f} | Boss {:.2f} (Updated {}).",
+        mStr, t, el, re, ra, bo, updated);
+    GlobalScaleConfig::BroadcastAddonStateToAll();
+    return true;
+}
+
+bool global_scaling_commandscript::HandleSizeMapCommand(ChatHandler* handler, Optional<float> trashArg, Optional<float> bossArg)
+{
+    GlobalScaleConfig::EnsureConfigLoaded();
+    Player* player = handler->GetSession() ? handler->GetSession()->GetPlayer() : nullptr;
+    if (!player || !player->FindMap()) return false;
+    if (!trashArg)
+    {
+        handler->PSendSysMessage("Usage: .gscaling size map <trashScale> [bossScale]");
+        return true;
+    }
+
+    uint32 mapId = player->FindMap()->GetId();
+    float t = std::clamp(*trashArg, 0.25f, 5.0f);
+    float b = bossArg ? std::clamp(*bossArg, 0.25f, 5.0f) : t;
+
+    {
+        std::unique_lock<std::shared_mutex> lock(GlobalScaleConfig::ConfigRWLock);
+        GlobalScaleConfig::SizeOverrideMapsEnable = true;
+        GlobalScaleConfig::SizeOverrideMaps[mapId] = { t, b };
+    }
+
+    GlobalScaleConfig::ScalingRevision.fetch_add(1, std::memory_order_release);
+    uint32 updated = GlobalScaleConfig::RefreshCreaturesInRange(player, 5000.0f, false);
+    handler->PSendSysMessage("Instance Map {} Size Override -> Trash {:.2f}x | Boss {:.2f}x (Updated {}).", mapId, t, b, updated);
+    GlobalScaleConfig::BroadcastAddonStateToAll();
+    return true;
+}
+
+bool global_scaling_commandscript::HandleSizeTargetCommand(ChatHandler* handler, Optional<std::string> scaleArg)
+{
+    GlobalScaleConfig::EnsureConfigLoaded();
+    Creature* creature = handler->getSelectedCreature();
+    if (!creature) { handler->PSendSysMessage("Select a creature first."); return false; }
+
+    uint32 entry = creature->GetEntry();
+    std::string raw = scaleArg ? ToLowerCopy(TrimCopy(*scaleArg)) : "";
+    if (raw.empty() || raw == "clear" || raw == "reset" || raw == "0")
+    {
+        {
+            std::unique_lock<std::shared_mutex> lock(GlobalScaleConfig::ConfigRWLock);
+            GlobalScaleConfig::SizeOverrideCreatures.erase(entry);
+        }
+        GlobalScaleConfig::ScalingRevision.fetch_add(1, std::memory_order_release);
+        GlobalScaleConfig::ApplyScalingToCreature(creature, false, false);
+        handler->PSendSysMessage("Cleared custom size override on Entry {}.", entry);
+    }
+    else
+    {
+        std::replace(raw.begin(), raw.end(), ',', '.');
+        float sc = 1.0f;
+        try { sc = std::clamp(std::stof(raw), 0.20f, 10.0f); }
+        catch (...) { handler->PSendSysMessage("Invalid scale '{}'.", raw); return false; }
+        {
+            std::unique_lock<std::shared_mutex> lock(GlobalScaleConfig::ConfigRWLock);
+            GlobalScaleConfig::SizeOverrideCreatures[entry] = sc;
+        }
+        GlobalScaleConfig::ScalingRevision.fetch_add(1, std::memory_order_release);
+        GlobalScaleConfig::ApplyScalingToCreature(creature, false, false);
+        handler->PSendSysMessage("Set live size multiplier on Entry {} to {:.2f}x.", entry, sc);
+    }
+
+    if (Player* p = handler->GetSession() ? handler->GetSession()->GetPlayer() : nullptr)
+        if (GlobalScaleConfig::IsAddonSubscriber(p))
+            GlobalScaleConfig::SendAddonTargetSync(p, creature);
+    return true;
+}
+
+bool global_scaling_commandscript::HandleSizePresetCommand(ChatHandler* handler, Optional<std::string> presetArg)
+{
+    GlobalScaleConfig::EnsureConfigLoaded();
+    if (!presetArg)
+    {
+        handler->PSendSysMessage("Usage: .gscaling size preset <blizzlike|heroic|epic|titanic|compact>");
+        return true;
+    }
+
+    std::string p = ToLowerCopy(TrimCopy(*presetArg));
+    float owT = 1.0f, owE = 1.0f, owB = 1.0f, mpT = 1.0f, mpB = 1.0f;
+    std::string lbl;
+    if (p == "blizzlike" || p == "1")      { owT = 1.0f;  owE = 1.0f;  owB = 1.0f;  mpT = 1.0f;  mpB = 1.0f;  lbl = "Blizzlike (1.0x)"; }
+    else if (p == "heroic")                { owT = 1.0f;  owE = 1.4f;  owB = 1.5f;  mpT = 1.25f; mpB = 1.5f;  lbl = "Heroic (1.0x / 1.5x)"; }
+    else if (p == "epic")                  { owT = 1.15f; owE = 1.55f; owB = 1.8f;  mpT = 1.4f;  mpB = 1.8f;  lbl = "Epic (1.15x / 1.8x)"; }
+    else if (p == "titanic")               { owT = 1.3f;  owE = 1.8f;  owB = 2.2f;  mpT = 1.6f;  mpB = 2.2f;  lbl = "Titanic (1.3x / 2.2x)"; }
+    else if (p == "compact" || p == "mini"){ owT = 0.85f; owE = 0.90f; owB = 1.0f;  mpT = 0.85f; mpB = 1.0f;  lbl = "Compact (0.85x / 1.0x)"; }
+    else { handler->PSendSysMessage("Unknown size preset '{}'. Use: blizzlike, heroic, epic, titanic, compact.", p); return false; }
+
+    Player* player = handler->GetSession() ? handler->GetSession()->GetPlayer() : nullptr;
+    Map* curMap = player ? player->FindMap() : nullptr;
+    float refreshDist = 150.0f;
+
+    {
+        std::unique_lock<std::shared_mutex> lock(GlobalScaleConfig::ConfigRWLock);
+        GlobalScaleConfig::SizeOverrideOverworldEnable = true;
+        GlobalScaleConfig::SizeOverrideMapsEnable = true;
+        for (uint32 cid : { 0u, 1u, 530u, 571u })
+            GlobalScaleConfig::SizeOverrideOverworld[cid] = { owT, owE, owE, owE, owB };
+        if (curMap)
+        {
+            bool isDun = false, isRaid = false, isBG = false;
+            GlobalScaleConfig::GetMapEnv(curMap, isDun, isRaid, isBG);
+            if (isDun || isRaid)
+                GlobalScaleConfig::SizeOverrideMaps[curMap->GetId()] = { mpT, mpB };
+        }
+        refreshDist = GlobalScaleConfig::UpdateDistance;
+    }
+
+    GlobalScaleConfig::ScalingRevision.fetch_add(1, std::memory_order_release);
+    uint32 updated = 0;
+    if (player && curMap)
+    {
+        bool isDun = false, isRaid = false, isBG = false;
+        GlobalScaleConfig::GetMapEnv(curMap, isDun, isRaid, isBG);
+        updated = GlobalScaleConfig::RefreshCreaturesInRange(player, (isDun || isRaid) ? 5000.0f : refreshDist, false);
+    }
+
+    handler->PSendSysMessage("Size Preset Applied -> {} (Updated {} creatures).", lbl, updated);
+    GlobalScaleConfig::BroadcastAddonStateToAll();
+    return true;
+}
+
+bool global_scaling_commandscript::HandleTargetExcludeCommand(ChatHandler* handler, Optional<std::string> stateArg)
+{
+    GlobalScaleConfig::EnsureConfigLoaded();
+    Creature* creature = handler->getSelectedCreature();
+    if (!creature) { handler->PSendSysMessage("Select a creature first."); return false; }
+
+    uint32 entry = creature->GetEntry();
+    bool newState = false;
+    {
+        std::unique_lock<std::shared_mutex> lock(GlobalScaleConfig::ConfigRWLock);
+        bool cur = (GlobalScaleConfig::ExcludedCreatures.count(entry) > 0);
+        newState = stateArg ? (ToLowerCopy(TrimCopy(*stateArg)) == "1" || ToLowerCopy(TrimCopy(*stateArg)) == "on") : !cur;
+        if (newState) GlobalScaleConfig::ExcludedCreatures.insert(entry);
+        else GlobalScaleConfig::ExcludedCreatures.erase(entry);
+    }
+
+    GlobalScaleConfig::ScalingRevision.fetch_add(1, std::memory_order_release);
+    GlobalScaleConfig::ApplyScalingToCreature(creature, false, true);
+    handler->PSendSysMessage("Entry {} is now {} Global Scaling.", entry, newState ? "EXCLUDED from" : "INCLUDED in");
+    if (Player* p = handler->GetSession() ? handler->GetSession()->GetPlayer() : nullptr)
+        if (GlobalScaleConfig::IsAddonSubscriber(p))
+            GlobalScaleConfig::SendAddonTargetSync(p, creature);
+    return true;
+}
+
+bool global_scaling_commandscript::HandleTargetForceBossCommand(ChatHandler* handler, Optional<std::string> stateArg)
+{
+    GlobalScaleConfig::EnsureConfigLoaded();
+    Creature* creature = handler->getSelectedCreature();
+    if (!creature) { handler->PSendSysMessage("Select a creature first."); return false; }
+
+    uint32 entry = creature->GetEntry();
+    bool newState = false;
+    {
+        std::unique_lock<std::shared_mutex> lock(GlobalScaleConfig::ConfigRWLock);
+        bool cur = (GlobalScaleConfig::ForceBossCreatures.count(entry) > 0);
+        newState = stateArg ? (ToLowerCopy(TrimCopy(*stateArg)) == "1" || ToLowerCopy(TrimCopy(*stateArg)) == "on") : !cur;
+        if (newState) GlobalScaleConfig::ForceBossCreatures.insert(entry);
+        else GlobalScaleConfig::ForceBossCreatures.erase(entry);
+    }
+
+    GlobalScaleConfig::ScalingRevision.fetch_add(1, std::memory_order_release);
+    GlobalScaleConfig::ApplyScalingToCreature(creature, false, true);
+    handler->PSendSysMessage("ForceBoss status on Entry {} is now {}.", entry, newState ? "ON" : "OFF");
+    if (Player* p = handler->GetSession() ? handler->GetSession()->GetPlayer() : nullptr)
+        if (GlobalScaleConfig::IsAddonSubscriber(p))
+            GlobalScaleConfig::SendAddonTargetSync(p, creature);
+    return true;
+}
+
+bool global_scaling_commandscript::HandleTargetCustomCommand(ChatHandler* handler, Optional<std::string> baseLvlOrClearArg, Optional<float> hpArg, Optional<float> dmgArg, Optional<float> spellArg)
+{
+    GlobalScaleConfig::EnsureConfigLoaded();
+    Creature* creature = handler->getSelectedCreature();
+    if (!creature) { handler->PSendSysMessage("Select a creature first."); return false; }
+
+    uint32 entry = creature->GetEntry();
+    std::string raw = baseLvlOrClearArg ? ToLowerCopy(TrimCopy(*baseLvlOrClearArg)) : "";
+    if (raw.empty() || raw == "clear" || raw == "reset")
+    {
+        {
+            std::unique_lock<std::shared_mutex> lock(GlobalScaleConfig::ConfigRWLock);
+            GlobalScaleConfig::CustomCreatures.erase(entry);
+        }
+        GlobalScaleConfig::ScalingRevision.fetch_add(1, std::memory_order_release);
+        GlobalScaleConfig::ApplyScalingToCreature(creature, false, true);
+        handler->PSendSysMessage("Cleared live CustomCreature override on Entry {}.", entry);
+    }
+    else
+    {
+        uint32 baseLvl = 83;
+        try { baseLvl = std::clamp<uint32>(static_cast<uint32>(std::stoul(raw)), 1u, 255u); }
+        catch (...) { handler->PSendSysMessage("Invalid BaseLevel '{}'.", raw); return false; }
+        float hp  = hpArg    ? std::clamp(*hpArg,    0.05f, 100.0f) : 5.0f;
+        float dmg = dmgArg   ? std::clamp(*dmgArg,   0.05f, 50.0f)  : 2.0f;
+        float sp  = spellArg ? std::clamp(*spellArg, 0.05f, 50.0f)  : dmg;
+
+        GlobalScaleConfig::CustomScaleData cd;
+        cd.BaseLevel = baseLvl;
+        cd.Stats = { hp, 2.0f, dmg, sp, 1.0f, 1.0f, 2.0f, sp, sp };
+        {
+            std::unique_lock<std::shared_mutex> lock(GlobalScaleConfig::ConfigRWLock);
+            GlobalScaleConfig::CustomCreatures[entry] = cd;
+        }
+        GlobalScaleConfig::ScalingRevision.fetch_add(1, std::memory_order_release);
+        GlobalScaleConfig::ApplyScalingToCreature(creature, false, true);
+        handler->PSendSysMessage("Applied CustomCreature override on Entry {} (Lv {}, HP {:.2f}x, Dmg {:.2f}x, Spell {:.2f}x).", entry, baseLvl, hp, dmg, sp);
+    }
+
+    if (Player* p = handler->GetSession() ? handler->GetSession()->GetPlayer() : nullptr)
+        if (GlobalScaleConfig::IsAddonSubscriber(p))
+            GlobalScaleConfig::SendAddonTargetSync(p, creature);
     return true;
 }
 

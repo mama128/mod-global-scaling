@@ -1,8 +1,8 @@
 ## Interface: 30300
 ## Title: Global Scaling UI
-## Notes: Companion UI for mod-global-scaling: live scaling status & HUD, FollowPlayer / FollowInstanceLeader controls, Dynamic Overworld Rank Promotion builder, real-time Target Inspector & setrank, creature tooltips, and scaled quest gold toasts.
+## Notes: Companion UI for mod-global-scaling v2.3.0: Playstyle Presets, Independent Stat Multipliers (HP/Damage/Spell), Live Overworld/Instance/Expansion Tuning, Visual Size Overrides Studio, Dynamic Rank Promotion, and Target Inspector.
 ## Author: mama128
-## Version: 2.2.0
+## Version: 2.3.0
 ## SavedVariables: GlobalScalingUIDB
 
 GlobalScalingUI.lua

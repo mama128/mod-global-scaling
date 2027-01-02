@@ -420,6 +420,11 @@ GlobalScaling.Exponent.WotLK.DoT = 1.00
 # ==============================================================================
 GlobalScaling.Mult.General = 1.0
 GlobalScaling.Mult.Overworld = 1.0
+# Independent global stat multipliers (apply on top of Mult.General across Overworld & Instances).
+# Useful for solo/small-group tuning (e.g. lower HP while keeping Damage/Spell mechanics crisp).
+GlobalScaling.Mult.HP = 1.0
+GlobalScaling.Mult.Damage = 1.0
+GlobalScaling.Mult.Spell = 1.0
 
 GlobalScaling.Expansion.Vanilla.HP = 1.0
 GlobalScaling.Expansion.Vanilla.Mana = 1.0
