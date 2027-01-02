@@ -34,6 +34,9 @@
 #include "WorldSession.h"
 #include "Log.h"
 #include "World.h"
+#if __has_include("WorldConfig.h")
+#include "WorldConfig.h"
+#endif
 #include "QuestDef.h"
 #include "GossipDef.h"
 #include <cstring>
